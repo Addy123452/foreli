@@ -58,6 +58,29 @@
     });
   }
 
+  function prefersReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  // Number count-up (rAF, token-guarded so re-renders cancel stale runs).
+  var statAnimTokens = {};
+  function animateNumber(node, key, from, to, duration) {
+    var token = (statAnimTokens[key] || 0) + 1;
+    statAnimTokens[key] = token;
+    if (prefersReducedMotion() || from === to) { node.textContent = to; return; }
+    var start = null;
+    function step(ts) {
+      if (statAnimTokens[key] !== token) return; // superseded by a newer render
+      if (start === null) start = ts;
+      var t = Math.min(1, (ts - start) / duration);
+      var eased = 1 - Math.pow(1 - t, 3);
+      node.textContent = Math.round(from + (to - from) * eased);
+      if (t < 1) requestAnimationFrame(step);
+      else node.textContent = to;
+    }
+    requestAnimationFrame(step);
+  }
+
   function parseLocal(iso) {
     // Stored values are naive local ISO strings; new Date() parses them as local time.
     return iso ? new Date(iso) : null;
@@ -325,6 +348,9 @@
     renderRisk();
   }
 
+  var statsStaggered = false;
+  var lastStatValues = {};
+
   function renderStats() {
     var cards = [
       { key: 'due_today', label: 'Due today', icon: '◷', cls: 'today' },
@@ -332,17 +358,42 @@
       { key: 'completed_today', label: 'Completed today', icon: '✓', cls: 'completed' },
       { key: 'due_next7', label: 'Next 7 days', icon: '◈', cls: 'upcoming' },
     ];
+    var loading = loadState === 'loading';
     var html = cards.map(function (c) {
       var value = '…';
       if (loadState === 'ready' && stats) value = stats[c.key];
       else if (loadState === 'error') value = '—';
       return '<article class="stat ' + c.cls + '">' +
         '<div class="stat-icon">' + c.icon + '</div>' +
-        '<div class="stat-value">' + value + '</div>' +
+        '<div class="stat-value' + (loading ? ' is-loading' : '') + '" data-stat="' + c.key + '">' + value + '</div>' +
         '<div class="stat-label">' + c.label + '</div>' +
         '</article>';
     }).join('');
     el.statGrid.innerHTML = html;
+
+    if (loadState !== 'ready' || !stats) return;
+
+    // Entrance stagger — once, on the first ready render.
+    if (!statsStaggered && !prefersReducedMotion()) {
+      statsStaggered = true;
+      el.statGrid.classList.add('animate-stagger');
+      setTimeout(function () { el.statGrid.classList.remove('animate-stagger'); }, 1400);
+    }
+
+    // Count numbers up (from 0 on first load, from previous values after that).
+    cards.forEach(function (c, i) {
+      var node = el.statGrid.querySelector('[data-stat="' + c.key + '"]');
+      if (!node) return;
+      var target = Number(stats[c.key]) || 0;
+      var from = lastStatValues[c.key];
+      lastStatValues[c.key] = target;
+      if (from === undefined) from = 0;
+      if (from === target || prefersReducedMotion()) {
+        node.textContent = target;
+        return;
+      }
+      setTimeout(function () { animateNumber(node, c.key, from, target, 600); }, 60 + i * 70);
+    });
   }
 
   function focusTasks() {
@@ -630,13 +681,24 @@
   }
 
   // --- modal ---
+  var closeTimer = null;
+
+  function hideModal() {
+    clearTimeout(closeTimer);
+    el.modal.classList.remove('closing');
+    el.modal.hidden = true;
+    document.body.style.overflow = '';
+  }
+
   function openCreate() {
+    clearTimeout(closeTimer);
     editingId = null;
     el.modalTitle.textContent = 'New task';
     el.saveTaskBtn.textContent = 'Create task';
     el.taskForm.reset();
     el.taskStatus.value = 'todo';
     el.taskPriority.value = 'medium';
+    el.modal.classList.remove('closing');
     el.modal.hidden = false;
     document.body.style.overflow = 'hidden';
     el.taskTitle.focus();
@@ -645,6 +707,7 @@
   function openEdit(id) {
     var t = tasks.find(function (x) { return x.id === id; });
     if (!t) return;
+    clearTimeout(closeTimer);
     editingId = id;
     el.modalTitle.textContent = 'Edit task';
     el.saveTaskBtn.textContent = 'Save changes';
@@ -655,14 +718,18 @@
     el.taskDue.value = t.due_at ? toInputValue(t.due_at) : '';
     el.taskEstimate.value = t.estimated_minutes != null ? t.estimated_minutes : '';
     el.taskTags.value = (t.tags || []).join(', ');
+    el.modal.classList.remove('closing');
     el.modal.hidden = false;
     document.body.style.overflow = 'hidden';
     el.taskTitle.focus();
   }
 
   function closeModal() {
-    el.modal.hidden = true;
-    document.body.style.overflow = '';
+    if (el.modal.hidden) return;
+    if (prefersReducedMotion()) { hideModal(); return; }
+    clearTimeout(closeTimer);
+    el.modal.classList.add('closing');
+    closeTimer = setTimeout(hideModal, 180);
   }
 
   function toInputValue(iso) {
@@ -743,6 +810,34 @@
     });
     closeSidebar();
     render();
+    swapTopbarTitle();
+  }
+
+  // Animate the topbar title only on view switches (not on data refreshes).
+  function swapTopbarTitle() {
+    var titles = el.pageTitle && el.pageTitle.parentElement;
+    if (!titles || prefersReducedMotion()) return;
+    titles.classList.remove('swap');
+    void titles.offsetWidth; // restart the animation
+    titles.classList.add('swap');
+    setTimeout(function () { titles.classList.remove('swap'); }, 550);
+  }
+
+  // --- scroll progress (rAF, transform only) ---
+  var scrollProgressEl = $('#scrollProgress');
+  var scrollFrameQueued = false;
+  function updateScrollProgress() {
+    scrollFrameQueued = false;
+    if (!scrollProgressEl) return;
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    var p = max > 0 ? Math.min(1, (window.scrollY || 0) / max) : 0;
+    scrollProgressEl.style.transform = 'scaleX(' + p + ')';
+  }
+  function queueScrollFrame() {
+    if (!scrollFrameQueued) {
+      scrollFrameQueued = true;
+      requestAnimationFrame(updateScrollProgress);
+    }
   }
 
   function openSidebar() { el.sidebar.classList.add('open'); el.scrim.classList.add('show'); }
@@ -803,6 +898,9 @@
   checkAuth();
   checkHealth();
   refresh();
+  window.addEventListener('scroll', queueScrollFrame, { passive: true });
+  window.addEventListener('resize', queueScrollFrame, { passive: true });
+  queueScrollFrame();
   // Re-check health periodically.
   setInterval(checkHealth, 15000);
 })();
