@@ -5,6 +5,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .. import schemas
+from ..auth import get_current_user
 from ..db import get_db
 from ..utils import now_iso
 
@@ -27,10 +28,11 @@ def list_tasks(
     q: Optional[str] = Query(default=None, max_length=200),
     status: Optional[str] = Query(default=None),
     priority: Optional[str] = Query(default=None),
+    user=Depends(get_current_user),
     db=Depends(get_db),
 ):
-    clauses = []
-    params = []
+    clauses = ["user_id = ?"]
+    params = [user["id"]]
     if q:
         clauses.append("(title LIKE ? OR COALESCE(description, '') LIKE ?)")
         like = f"%{q}%"
@@ -52,7 +54,7 @@ def list_tasks(
         clauses.append("priority = ?")
         params.append(priority)
 
-    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    where = " WHERE " + " AND ".join(clauses)
     sql = (
         "SELECT * FROM tasks" + where
         + " ORDER BY (due_at IS NULL), due_at ASC,"
@@ -64,13 +66,13 @@ def list_tasks(
 
 
 @router.post("", response_model=schemas.Task, status_code=201)
-def create_task(payload: schemas.TaskCreate, db=Depends(get_db)):
+def create_task(payload: schemas.TaskCreate, user=Depends(get_current_user), db=Depends(get_db)):
     now = now_iso()
     cur = db.execute(
         """INSERT INTO tasks
            (title, description, status, priority, due_at, scheduled_at,
-            estimated_minutes, tags, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            estimated_minutes, tags, created_at, updated_at, user_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             payload.title,
             payload.description,
@@ -82,6 +84,7 @@ def create_task(payload: schemas.TaskCreate, db=Depends(get_db)):
             json.dumps(payload.tags),
             now,
             now,
+            user["id"],
         ),
     )
     row = db.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -89,16 +92,22 @@ def create_task(payload: schemas.TaskCreate, db=Depends(get_db)):
 
 
 @router.get("/{task_id}", response_model=schemas.Task)
-def get_task(task_id: int, db=Depends(get_db)):
-    row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+def get_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db)):
+    row = db.execute(
+        "SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, user["id"])
+    ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     return _from_row(row)
 
 
 @router.patch("/{task_id}", response_model=schemas.Task)
-def update_task(task_id: int, payload: schemas.TaskUpdate, db=Depends(get_db)):
-    row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+def update_task(
+    task_id: int, payload: schemas.TaskUpdate, user=Depends(get_current_user), db=Depends(get_db)
+):
+    row = db.execute(
+        "SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, user["id"])
+    ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
 
@@ -137,15 +146,19 @@ def update_task(task_id: int, payload: schemas.TaskUpdate, db=Depends(get_db)):
 
 
 @router.delete("/{task_id}", status_code=204)
-def delete_task(task_id: int, db=Depends(get_db)):
-    cur = db.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+def delete_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db)):
+    cur = db.execute(
+        "DELETE FROM tasks WHERE id = ? AND user_id = ?", (task_id, user["id"])
+    )
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
 
 
 @router.post("/{task_id}/toggle", response_model=schemas.Task)
-def toggle_task(task_id: int, db=Depends(get_db)):
-    row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+def toggle_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db)):
+    row = db.execute(
+        "SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, user["id"])
+    ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     new_status = "todo" if row["status"] == "done" else "done"

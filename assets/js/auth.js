@@ -66,6 +66,20 @@
     return 'Request failed. Please try again.';
   }
 
+  function postJSON(path, body) {
+    return fetch(API_BASE + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(body),
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) throw new Error(extractError(data));
+        return data;
+      });
+    });
+  }
+
   form.addEventListener('submit', function (event) {
     event.preventDefault();
     clearError();
@@ -90,21 +104,15 @@
     }
 
     setBusy(true);
-    fetch(API_BASE + '/api/auth/' + mode, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ email: email, password: password }),
-    })
-      .then(function (res) {
-        return res.json().catch(function () { return {}; }).then(function (data) {
-          if (!res.ok) throw new Error(extractError(data));
-          return data;
-        });
-      })
+
+    postJSON('/api/auth/' + mode, { email: email, password: password })
       .then(function () {
         submitBtn.textContent = 'Success…';
-        window.location.href = 'dashboard.html';
+        if (mode === 'register') {
+          window.location.href = 'quiz.html';
+        } else {
+          window.location.href = 'dashboard.html';
+        }
       })
       .catch(function (err) {
         showError(err.message);

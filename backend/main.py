@@ -19,9 +19,8 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from . import db
 from .auth import get_current_user
-from .routers import auth, live, predictions, tasks
+from .routers import auth, live, predictions, tasks, weather, accident
 from .utils import parse_dt
-
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("foreli")
 
@@ -56,6 +55,8 @@ app.include_router(auth.router, prefix="/api")
 app.include_router(tasks.router, prefix="/api", dependencies=[Depends(get_current_user)])
 app.include_router(predictions.router, prefix="/api", dependencies=[Depends(get_current_user)])
 app.include_router(live.router, prefix="/api")
+app.include_router(weather.router, prefix="/api")
+app.include_router(accident.router, prefix="/api")
 
 
 @app.exception_handler(Exception)
@@ -83,7 +84,7 @@ def health():
 
 
 @app.get("/api/stats")
-def stats(db_conn=Depends(db.get_db)):
+def stats(user=Depends(get_current_user), db_conn=Depends(db.get_db)):
     now = datetime.now()
     today = now.date()
     next7 = now + timedelta(days=7)
@@ -92,7 +93,9 @@ def stats(db_conn=Depends(db.get_db)):
     by_priority = {"low": 0, "medium": 0, "high": 0, "urgent": 0}
     overdue = due_today = due_next7 = completed_today = 0
 
-    rows = db_conn.execute("SELECT * FROM tasks").fetchall()
+    rows = db_conn.execute(
+        "SELECT * FROM tasks WHERE user_id = ?", (user["id"],)
+    ).fetchall()
     for r in rows:
         s = r["status"]
         p = r["priority"]

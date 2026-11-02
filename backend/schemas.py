@@ -114,3 +114,40 @@ class ForgotIn(BaseModel):
 class ResetIn(BaseModel):
     token: str = Field(min_length=10, max_length=300)
     password: str = Field(min_length=8, max_length=200)
+
+
+# --- User profile / quiz data ---
+
+CommuteMode = Literal["walk", "bike", "drive", "transit", "none"]
+WorkType = Literal["office", "remote", "hybrid", "field", "student"]
+
+
+class ProfileIn(BaseModel):
+    city: Optional[str] = Field(default=None, max_length=100)
+    commute_mode: Optional[CommuteMode] = None
+    commute_minutes: Optional[int] = Field(default=None, ge=0, le=480)
+    work_type: Optional[WorkType] = None
+    exercise_days: Optional[int] = Field(default=None, ge=0, le=7)
+    sleep_hours: Optional[float] = Field(default=None, ge=0, le=24)
+    stress_level: Optional[int] = Field(default=None, ge=1, le=5)
+
+
+class ProfileOut(ProfileIn):
+    id: int
+    user_id: int
+    created_at: str
+
+
+class WeatherOut(BaseModel):
+    configured: bool
+    city: Optional[str] = None
+    tomorrow: Optional[dict] = None
+    note: Optional[str] = None
+
+
+class AccidentRiskOut(BaseModel):
+    level: str
+    score: int
+    factors: List[str]
+    weather: Optional[dict] = None
+    note: str

@@ -19,6 +19,7 @@
   var loadState = 'loading'; // 'loading' | 'ready' | 'error'
   var errorMessage = '';
   var state = { view: 'overview', search: '', status: 'all', priority: 'all', sort: 'due' };
+  var userProfile = null;
 
   // --- DOM ---
   function $(sel) { return document.querySelector(sel); }
@@ -41,6 +42,13 @@
     saveTaskBtn: $('#saveTaskBtn'), toast: $('#toast'),
     apiStatus: $('#apiStatus'), apiStatusText: $('#apiStatusText'),
     userEmail: $('#userEmail'), logoutBtn: $('#logoutBtn'),
+    weatherCard: $('#weatherCard'), weatherCity: $('#weatherCity'),
+    weatherIcon: $('#weatherIcon'), weatherTemp: $('#weatherTemp'),
+    weatherDesc: $('#weatherDesc'), weatherHigh: $('#weatherHigh'),
+    weatherLow: $('#weatherLow'), weatherPop: $('#weatherPop'),
+    accidentCard: $('#accidentCard'), accidentLevelBadge: $('#accidentLevelBadge'),
+    accidentScore: $('#accidentScore'), accidentFactors: $('#accidentFactors'),
+    accidentNote: $('#accidentNote'),
   };
 
   // --- helpers ---
@@ -174,10 +182,121 @@
     api('/api/auth/me')
       .then(function (user) {
         if (el.userEmail) el.userEmail.textContent = user.email;
+        return api('/api/auth/profile').then(function (profile) {
+          userProfile = profile;
+          loadWeatherAndRisk();
+        }).catch(function () {
+          // No profile set yet — that's fine, demo mode will show.
+          userProfile = null;
+          loadWeatherAndRisk();
+        });
       })
       .catch(function () {
+        // Not authenticated — go to login.
         window.location.href = 'login.html';
       });
+  }
+
+  // --- Weather & accident risk ---
+
+  function loadWeatherAndRisk() {
+    // Always show weather card (demo mode if no profile/city/API key).
+    if (el.weatherCard) el.weatherCard.hidden = false;
+
+    if (userProfile && userProfile.city) {
+      api('/api/weather/forecast?city=' + encodeURIComponent(userProfile.city))
+        .then(function (w) {
+          renderWeather(w);
+        })
+        .catch(function () {
+          // API failed — keep demo weather showing.
+          renderWeather({ configured: false, tomorrow: null });
+        });
+    } else {
+      renderWeather({ configured: false, tomorrow: null });
+    }
+
+    api('/api/accident-risk/')
+      .then(function (r) {
+        renderAccidentRisk(r);
+      })
+      .catch(function () {
+        if (el.accidentCard) el.accidentCard.hidden = true;
+      });
+  }
+
+  function renderWeather(w) {
+    var card = el.weatherCard;
+    if (!card) return;
+    if (!w.configured && !w.tomorrow) {
+      // Demo mode: show sample weather so the user can see the card.
+      card.hidden = false;
+      if (el.weatherCity) el.weatherCity.textContent = 'Demo — London';
+      if (el.weatherIcon) el.weatherIcon.textContent = '⛅';
+      if (el.weatherTemp) el.weatherTemp.textContent = '18°';
+      if (el.weatherDesc) el.weatherDesc.textContent = 'Partly cloudy (demo)';
+      if (el.weatherHigh) el.weatherHigh.textContent = '20°';
+      if (el.weatherLow) el.weatherLow.textContent = '14°';
+      if (el.weatherPop) el.weatherPop.textContent = '20%';
+      return;
+    }
+    if (!w.configured || !w.tomorrow) {
+      card.hidden = true;
+      return;
+    }
+    card.hidden = false;
+
+    var t = w.tomorrow;
+    var icon = el.weatherIcon;
+    if (icon) {
+      icon.textContent = weatherIconEmoji(t.icon);
+    }
+    if (el.weatherCity) el.weatherCity.textContent = (w.city ? w.city + ', ' : '') + (w.country || '');
+    if (el.weatherTemp) el.weatherTemp.textContent = t.temp_max != null ? Math.round(t.temp_max) + '°' : '–°';
+    if (el.weatherDesc) el.weatherDesc.textContent = t.description || '–';
+    if (el.weatherHigh) el.weatherHigh.textContent = t.temp_max != null ? Math.round(t.temp_max) + '°' : '–°';
+    if (el.weatherLow) el.weatherLow.textContent = t.temp_min != null ? Math.round(t.temp_min) + '°' : '–°';
+    if (el.weatherPop) el.weatherPop.textContent = t.pop != null ? t.pop + '%' : '–%';
+  }
+
+  function weatherIconEmoji(code) {
+    if (!code) return '◐';
+    var c = code.toLowerCase();
+    if (c.includes('01')) return '☀️';
+    if (c.includes('02') || c.includes('03') || c.includes('04')) return '⛅';
+    if (c.includes('09') || c.includes('10')) return '🌧️';
+    if (c.includes('11')) return '⛈️';
+    if (c.includes('13')) return '❄️';
+    if (c.includes('50')) return '🌫️';
+    return '◐';
+  }
+
+  function renderAccidentRisk(r) {
+    var card = el.accidentCard;
+    if (!card) return;
+    card.hidden = false;
+
+    var badge = el.accidentLevelBadge;
+    var scoreEl = el.accidentScore;
+    var factorsEl = el.accidentFactors;
+    var noteEl = el.accidentNote;
+
+    if (badge) {
+      badge.textContent = r.level;
+      badge.className = 'risk-badge risk-' + r.level;
+    }
+    if (scoreEl) scoreEl.textContent = r.score != null ? r.score : '–';
+    if (factorsEl) {
+      factorsEl.innerHTML = (r.factors || []).map(function (f) {
+        return '<li>' + esc(f) + '</li>';
+      }).join('');
+    }
+    if (noteEl) noteEl.textContent = r.note || '';
+
+    // Show weather summary if available.
+    if (r.weather && el.weatherCard) {
+      // Weather already rendered above; nothing extra needed here.
+    }
   }
 
   // --- render ---

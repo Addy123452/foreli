@@ -87,6 +87,33 @@ MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets(user_id);
     """,
+    # v5: per-user task scoping
+    """
+    ALTER TABLE tasks ADD COLUMN user_id INTEGER;
+    CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id);
+    """,
+    # v6: per-user prediction scoping
+    """
+    ALTER TABLE predictions ADD COLUMN user_id INTEGER;
+    CREATE INDEX IF NOT EXISTS idx_predictions_user ON predictions(user_id);
+    """,
+    # v7: user profile / quiz data for personalized predictions
+    """
+    CREATE TABLE IF NOT EXISTS user_profiles (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id         INTEGER NOT NULL UNIQUE,
+        city            TEXT,
+        commute_mode    TEXT,        -- walk, bike, drive, transit, none
+        commute_minutes INTEGER,     -- one-way commute in minutes
+        work_type       TEXT,        -- office, remote, hybrid, field, student
+        exercise_days   INTEGER,     -- days per week
+        sleep_hours     REAL,        -- average hours per night
+        stress_level    INTEGER,     -- 1-5
+        created_at      TEXT    NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_profiles_user ON user_profiles(user_id);
+    """,
 ]
 
 

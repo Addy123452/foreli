@@ -80,6 +80,44 @@
             </div>
             <ul class="task-list" id="riskList"></ul>
           </section>
+
+          <!-- Weather widget -->
+          <section class="card weather-card" id="weatherCard" hidden>
+            <div class="card-head">
+              <h2>Tomorrow's weather</h2>
+              <span id="weatherCity" class="card-hint"></span>
+            </div>
+            <div class="weather-display">
+              <div class="weather-main">
+                <span id="weatherIcon" class="weather-icon" aria-hidden="true">◐</span>
+                <div class="weather-temp">
+                  <span id="weatherTemp" class="weather-temp-value">--°</span>
+                  <span id="weatherDesc" class="weather-desc">--</span>
+                </div>
+              </div>
+              <div class="weather-details">
+                <span class="weather-detail"><span class="label">High</span> <span id="weatherHigh">--°</span></span>
+                <span class="weather-detail"><span class="label">Low</span> <span id="weatherLow">--°</span></span>
+                <span class="weather-detail"><span class="label">Rain chance</span> <span id="weatherPop">--%</span></span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Accident risk widget -->
+          <section class="card accident-card" id="accidentCard" hidden>
+            <div class="card-head">
+              <h2>Travel risk <span id="accidentLevelBadge" class="risk-badge"></span></h2>
+              <span class="card-hint">Relative indicator for tomorrow</span>
+            </div>
+            <div class="accident-display">
+              <div class="accident-score">
+                <span class="score-value" id="accidentScore">--</span>
+                <span class="score-label">out of 100</span>
+              </div>
+              <ul class="accident-factors" id="accidentFactors"></ul>
+              <p class="accident-note" id="accidentNote"></p>
+            </div>
+          </section>
         </section>
 
         <!-- Tasks view -->

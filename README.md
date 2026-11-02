@@ -9,11 +9,22 @@ prediction engine.
 
 - `index.html` — premium dark-purple landing page.
 - `login.html` / `register.html` — authentication pages (server-side auth).
-- `dashboard.html` — interactive dashboard: Overview + Tasks + Predictions.
+  Registration includes an optional **quiz** (city, commute mode/distance, work
+  type, exercise, sleep, stress) used to personalize predictions.
+- `dashboard.html` — interactive dashboard: Overview + Tasks + Predictions,
+  plus **tomorrow's weather** and a **travel risk indicator**.
 - `backend/engine.py` — rule-based + statistical prediction engine.
-- `backend/auth.py` — PBKDF2 password hashing + SQLite-backed sessions.
+- `backend/auth.py` — PBKDF2 password hashing + SQLite-backed sessions +
+  optional SMTP email for password reset.
+- `backend/weather.py` — OpenWeatherMap forecast (requires
+  `FORELI_WEATHER_API_KEY`; gracefully degraded if unset).
+- `backend/accident_risk.py` — transparent heuristic travel-risk indicator
+  (profile + weather based; not professional advice).
 - `backend/` — FastAPI app with SQLite persistence (no in-memory demo data).
 - `assets/` — frontend CSS and JS.
+
+**Per-user data:** every task, prediction, and profile is scoped to the
+signed-in user. Accounts do not see each other's data.
 
 The AI assistant is **not implemented yet**. Predictions use transparent
 rule-based logic plus statistical baselines; a probability value is only shown
@@ -79,6 +90,10 @@ Schema is managed by an explicit migration list in `backend/db.py` using
 Timestamps are stored as naive local ISO 8601 strings (server and browser share
 the same machine). A later milestone will migrate to UTC + timezone.
 
+**Per-user scoping:** every task and prediction row includes a `user_id`
+foreign key to the owning account. All API endpoints filter by the authenticated
+user, so accounts never see each other's data.
+
 ## Verify
 
 ```powershell
@@ -103,17 +118,24 @@ python -m backend.test_phase7_live
 | POST | `/api/auth/login` | Sign in + session |
 | POST | `/api/auth/logout` | End session |
 | GET | `/api/auth/me` | Current user (401 if not signed in) |
+| POST | `/api/auth/profile` | Save/update quiz/profile data (requires session) |
+| GET | `/api/auth/profile` | Get user profile (requires session) |
+| GET | `/api/weather/status` | Weather configuration status |
+| GET | `/api/weather/forecast?city={city}` | Tomorrow's forecast (requires session) |
+| GET | `/api/accident-risk/` | Travel risk indicator (requires session) |
 
 **Password reset:** `POST /api/auth/forgot` generates a single-use, 30-minute
 token (stored hashed) and `POST /api/auth/reset` sets a new password and signs
-out all existing sessions. Email delivery is not configured, so the reset link is
-written to the server log and shown locally at `/forgot.html`. Email verification
+out all existing sessions. When SMTP env vars (`FORELI_SMTP_HOST`, etc.) are
+set, the reset link is sent by email. Otherwise the link is written to the
+server log and shown locally at `/forgot.html`. Email verification
 is not implemented.
 
 ## Environment variables
 
 See `.env.example`. Backend (server-side only): `FORELI_CORS_ORIGINS`,
-`FORELI_COOKIE_SECURE`, optional `FORELI_DB_PATH`. Frontend (public): set the API
+`FORELI_COOKIE_SECURE`, optional `FORELI_DB_PATH`, optional
+`FORELI_WEATHER_API_KEY` (OpenWeatherMap). Frontend (public): set the API
 origin in `assets/js/config.js` (`window.FORELI_API_BASE`). Never put secrets in
 frontend files.
 
@@ -132,9 +154,12 @@ Foreli is a static frontend plus a separate FastAPI/SQLite backend.
 - **Checklist:**
   1. Set `FORELI_CORS_ORIGINS` and `FORELI_COOKIE_SECURE=1` on the backend host.
   2. Mount persistent storage for the SQLite DB (or migrate to Postgres).
-  3. Set `window.FORELI_API_BASE` in `assets/js/config.js`.
-  4. Deploy the frontend to Vercel and the backend to the persistent host.
-  5. Verify `/api/health`, register, login, and a protected request.
+  3. (Optional) Set `FORELI_SMTP_HOST`/`FORELI_SMTP_PORT`/`FORELI_SMTP_USER`/
+     `FORELI_SMTP_PASS`/`FORELI_SMTP_FROM` for password-reset email delivery.
+     Without these, reset links are logged server-side only.
+  4. Set `window.FORELI_API_BASE` in `assets/js/config.js`.
+  5. Deploy the frontend to Vercel and the backend to the persistent host.
+  6. Verify `/api/health`, register, login, and a protected request.
 
 ## One-container deploy (Render / Railway / Fly.io)
 
@@ -149,8 +174,10 @@ URL (no separate frontend host needed).
   `/data`, and set `FORELI_DB_PATH=/data/foreli.db`.
 - **Environment:** set `FORELI_COOKIE_SECURE=1` (HTTPS). If you host the frontend
   separately (e.g. GitHub Pages), also set `FORELI_CORS_ORIGINS` to that origin
-  and point `assets/js/config.js` at this backend URL.
+  and point `assets/js/config.js` at this backend URL. For password-reset email,
+  set `FORELI_SMTP_HOST`, `FORELI_SMTP_PORT`, `FORELI_SMTP_USER`,
+  `FORELI_SMTP_PASS`, and `FORELI_SMTP_FROM`.
 
-> **Note:** Foreli is currently single-tenant — all accounts share the same task
-> data. Do not share a public deployment with other people until per-user data
-> scoping is implemented.
+> **Note:** Foreli now scopes all tasks and predictions to the signed-in user via
+> `user_id`. Accounts cannot see each other's data, so the app is safe to deploy
+> publicly once persistent storage and (optionally) SMTP email are configured.

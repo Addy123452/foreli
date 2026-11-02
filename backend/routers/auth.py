@@ -13,6 +13,8 @@ from ..auth import (
     create_session,
     get_current_user,
     hash_password,
+    send_email,
+    smtp_config,
     verify_password,
 )
 from ..db import get_db
@@ -52,6 +54,63 @@ def register(payload: schemas.Credentials, response: Response, db=Depends(get_db
     return {"id": cur.lastrowid, "email": payload.email}
 
 
+@router.post("/profile", response_model=schemas.ProfileOut)
+def save_profile(payload: schemas.ProfileIn, user=Depends(get_current_user), db=Depends(get_db)):
+    """Save or update the user's quiz/profile data.
+
+    Called right after registration so the prediction engine can personalize
+    results (weather, accident risk, etc.).
+    """
+    now = now_iso()
+    existing = db.execute(
+        "SELECT id FROM user_profiles WHERE user_id = ?", (user["id"],)
+    ).fetchone()
+    if existing is not None:
+        db.execute(
+            """UPDATE user_profiles
+               SET city = ?, commute_mode = ?, commute_minutes = ?,
+                   work_type = ?, exercise_days = ?, sleep_hours = ?,
+                   stress_level = ?
+               WHERE user_id = ?""",
+            (
+                payload.city, payload.commute_mode, payload.commute_minutes,
+                payload.work_type, payload.exercise_days, payload.sleep_hours,
+                payload.stress_level, user["id"],
+            ),
+        )
+        row = db.execute(
+            "SELECT * FROM user_profiles WHERE user_id = ?", (user["id"],)
+        ).fetchone()
+    else:
+        cur = db.execute(
+            """INSERT INTO user_profiles
+               (user_id, city, commute_mode, commute_minutes, work_type,
+                exercise_days, sleep_hours, stress_level, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                user["id"], payload.city, payload.commute_mode,
+                payload.commute_minutes, payload.work_type,
+                payload.exercise_days, payload.sleep_hours,
+                payload.stress_level, now,
+            ),
+        )
+        row = db.execute(
+            "SELECT * FROM user_profiles WHERE id = ?", (cur.lastrowid,)
+        ).fetchone()
+    return dict(row)
+
+
+@router.get("/profile", response_model=schemas.ProfileOut)
+def get_profile(user=Depends(get_current_user), db=Depends(get_db)):
+    """Return the authenticated user's profile, or a 404 if not set."""
+    row = db.execute(
+        "SELECT * FROM user_profiles WHERE user_id = ?", (user["id"],)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Profile not set")
+    return dict(row)
+
+
 @router.post("/login")
 def login(payload: schemas.Credentials, response: Response, db=Depends(get_db)):
     row = db.execute("SELECT * FROM users WHERE email = ?", (payload.email,)).fetchone()
@@ -85,10 +144,10 @@ def _is_local_request(request: Request) -> bool:
 def forgot(payload: schemas.ForgotIn, request: Request, db=Depends(get_db)):
     """Generate a reset link.
 
-    Email delivery is not configured, so the link is written to the server log.
-    For local requests (or when FORELI_DEV_RESET_TOKENS=1) the link is also
-    returned, so a local user can complete the reset without an email service.
-    The response never reveals whether an account exists for other clients.
+    When SMTP is configured (FORELI_SMTP_HOST etc.), the reset link is sent by
+    email. Otherwise it is written to the server log and, for local requests,
+    returned in the response so a local user can complete the reset without an
+    email service. The response never reveals whether an account exists.
     """
     row = db.execute("SELECT id FROM users WHERE email = ?", (payload.email,)).fetchone()
     result = {
@@ -99,10 +158,20 @@ def forgot(payload: schemas.ForgotIn, request: Request, db=Depends(get_db)):
         token = create_reset_token(db, row["id"])
         base = str(request.base_url).rstrip("/")
         reset_url = f"{base}/reset.html?token={token}"
-        logger.info("Password reset link: %s", reset_url)
-        if _is_local_request(request) or os.environ.get("FORELI_DEV_RESET_TOKENS") == "1":
-            result["reset_url"] = reset_url
-            result["message"] = "Reset link generated."
+        sent = send_email(
+            payload.email,
+            "Foreli — password reset",
+            f"Use this link to reset your password: {reset_url}\n"
+            f"This link is single-use and expires in {RESET_MINUTES} minutes.",
+        )
+        if sent:
+            logger.info("Password reset email sent to %s", payload.email)
+            result["message"] = "Reset link sent to your email."
+        else:
+            logger.info("Password reset link: %s", reset_url)
+            if _is_local_request(request) or os.environ.get("FORELI_DEV_RESET_TOKENS") == "1":
+                result["reset_url"] = reset_url
+                result["message"] = "Reset link generated."
     return result
 
 

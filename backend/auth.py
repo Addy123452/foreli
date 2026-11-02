@@ -4,10 +4,15 @@
   Plaintext passwords are never stored.
 * Sessions are opaque bearer tokens persisted in SQLite and delivered to the
   browser as an HttpOnly cookie. Protected API routes are enforced server-side.
+* Password reset: when SMTP env vars are set, reset links are sent by email;
+  otherwise the link is written to the server log (dev mode).
 """
 import hashlib
 import hmac
+import os
 import secrets
+import smtplib
+from email.message import EmailMessage
 from datetime import datetime, timedelta
 
 from fastapi import Depends, HTTPException, Request
@@ -18,6 +23,8 @@ from .utils import parse_dt
 PBKDF2_ITERATIONS = 210_000
 SESSION_DAYS = 30
 COOKIE_NAME = "foreli_session"
+
+RESET_MINUTES = 30
 
 
 def hash_password(password: str) -> str:
@@ -36,6 +43,43 @@ def verify_password(password: str, stored: str) -> bool:
         )
         return hmac.compare_digest(digest.hex(), digest_hex)
     except (ValueError, TypeError):
+        return False
+
+
+def smtp_config() -> dict | None:
+    """Return SMTP config from env, or None if not configured."""
+    host = os.environ.get("FORELI_SMTP_HOST")
+    if not host:
+        return None
+    return {
+        "host": host,
+        "port": int(os.environ.get("FORELI_SMTP_PORT", "587")),
+        "user": os.environ.get("FORELI_SMTP_USER", ""),
+        "pass": os.environ.get("FORELI_SMTP_PASS", ""),
+        "from": os.environ.get("FORELI_SMTP_FROM", "noreply@foreli.local"),
+        "use_tls": os.environ.get("FORELI_SMTP_TLS", "1").lower() in ("1", "true", "yes"),
+    }
+
+
+def send_email(to: str, subject: str, body: str) -> bool:
+    """Send an email via SMTP if configured. Returns True on success."""
+    cfg = smtp_config()
+    if not cfg:
+        return False
+    msg = EmailMessage()
+    msg["From"] = cfg["from"]
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg.set_content(body)
+    try:
+        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=10) as server:
+            if cfg["use_tls"]:
+                server.starttls()
+            if cfg["user"] and cfg["pass"]:
+                server.login(cfg["user"], cfg["pass"])
+            server.send_message(msg)
+        return True
+    except Exception:
         return False
 
 
@@ -110,3 +154,11 @@ def get_current_user(request: Request, db=Depends(get_db)):
     if user is None:
         raise HTTPException(status_code=401, detail="User not found")
     return dict(user)
+
+
+def get_current_user_optional(request: Request, db=Depends(get_db)):
+    """Like get_current_user but returns None instead of raising 401."""
+    try:
+        return get_current_user(request, db)
+    except HTTPException:
+        return None

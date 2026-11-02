@@ -113,7 +113,7 @@ ul { list-style: none; }
 .topbar h1 { font-size: 21px; font-weight: 650; letter-spacing: -.5px; }
 .subtitle { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
 .topbar-actions { display: flex; align-items: center; gap: 14px; }
-.today { color: var(--muted); font-size: 12.5px; }
+.today { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .content { padding: 26px 30px 60px; max-width: 1180px; width: 100%; margin: 0 auto; }
 
 .view { display: none; animation: fade .35s ease; }
@@ -473,4 +473,65 @@ ul { list-style: none; }
 @media (max-width: 560px) {
   .prediction { padding: 15px 16px; }
   .toolbar-note { display: none; }
+}
+
+/* ---------- Weather widget ---------- */
+.weather-card { position: relative; }
+.weather-card[hidden] { display: none; }
+.weather-display {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.weather-main {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.weather-icon { font-size: 44px; line-height: 1; filter: drop-shadow(0 4px 8px rgba(0,0,0,.3)); }
+.weather-temp { display: flex; flex-direction: column; justify-content: center; }
+.weather-temp-value { font-size: 34px; font-weight: 700; letter-spacing: -1px; }
+.weather-desc { color: var(--muted); font-size: 13px; margin-top: 2px; text-transform: capitalize; }
+.weather-details {
+  display: flex;
+  gap: 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+}
+.weather-detail { display: flex; flex-direction: align-items; gap: 4px; font-size: 11.5px; color: var(--muted-2); }
+.weather-detail .label { font-weight: 600; color: var(--muted-2); }
+.weather-detail span:last-child { color: var(--text); font-weight: 500; }
+
+/* ---------- Accident risk widget ---------- */
+.accident-card { position: relative; }
+.accident-card[hidden] { display: none; }
+.accident-display {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.accident-score {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.score-value { font-size: 40px; font-weight: 700; letter-spacing: -1px; }
+.score-label { color: var(--muted-2); font-size: 12px; }
+.accident-factors { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.accident-factors li { padding-left: 18px; position: relative; line-height: 1.6; }
+.accident-factors li::before { content: "•"; position: absolute; left: 0; color: var(--purple); font-weight: 700; }
+.accident-note { color: var(--muted-2); font-size: 11px; line-height: 1.5; margin-top: 2px; }
+
+.risk-badge {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase;
+  padding: 3px 9px; border-radius: 20px; border: 1px solid; flex-shrink: 0;
+}
+.risk-badge.high { color: #ff9aa6; border-color: rgba(255, 123, 138, .4); background: rgba(255, 123, 138, .1); }
+.risk-badge.medium { color: #f5c26b; border-color: rgba(245, 194, 107, .35); background: rgba(245, 194, 107, .08); }
+.risk-badge.low { color: #5ee0a0; border-color: rgba(94, 224, 160, .35); background: rgba(94, 224, 160, .08); }
+
+@media (max-width: 920px) {
+  .weather-details { gap: 10px; font-size: 11px; }
+  .weather-icon { font-size: 34px; }
+  .score-value { font-size: 32px; }
 }

@@ -272,19 +272,33 @@ def _build_predictions(tasks, now):
     return preds
 
 
-def refresh_predictions(db):
+def refresh_predictions(db, user_id=None):
     """Reconcile predictions against current task data.
 
     Inserts new predictions and resolves ones whose underlying condition no
     longer holds. Returns ``(inserted, resolved)`` counts.
+
+    When ``user_id`` is provided, only that user's tasks and predictions are
+    considered.
     """
     now = datetime.now()
-    tasks = [dict(r) for r in db.execute("SELECT * FROM tasks").fetchall()]
+    if user_id is not None:
+        tasks = [
+            dict(r)
+            for r in db.execute("SELECT * FROM tasks WHERE user_id = ?", (user_id,)).fetchall()
+        ]
+    else:
+        tasks = [dict(r) for r in db.execute("SELECT * FROM tasks").fetchall()]
     for t in tasks:
         t["tags"] = json.loads(t.get("tags") or "[]")
 
     new_preds = _build_predictions(tasks, now)
-    existing = db.execute("SELECT * FROM predictions WHERE status = 'active'").fetchall()
+    if user_id is not None:
+        existing = db.execute(
+            "SELECT * FROM predictions WHERE status = 'active' AND user_id = ?", (user_id,)
+        ).fetchall()
+    else:
+        existing = db.execute("SELECT * FROM predictions WHERE status = 'active'").fetchall()
     existing_by_fp = {r["fingerprint"]: r for r in existing}
     new_by_fp = {p["fingerprint"]: p for p in new_preds}
 
@@ -296,12 +310,13 @@ def refresh_predictions(db):
                 """INSERT INTO predictions
                    (type, title, risk_level, probability, explanation, factors,
                     recommendation, horizon, related_task_ids, fingerprint, status,
-                    actual_outcome, feedback, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, NULL, ?)""",
+                    actual_outcome, feedback, created_at, user_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, NULL, ?, ?)""",
                 (
                     p["type"], p["title"], p["risk_level"], p["probability"],
                     p["explanation"], json.dumps(p["factors"]), p["recommendation"],
                     p["horizon"], json.dumps(p["related_task_ids"]), fp, created_at,
+                    user_id,
                 ),
             )
             inserted += 1

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#08090d">
+  <title>Foreli — Get to know you</title>
+  <meta name="description" content="Answer a few quick questions so Foreli can tailor predictions to your routine.">
+  <link rel="stylesheet" href="assets/css/auth.css">
+  <link rel="stylesheet" href="assets/css/quiz.css">
+</head>
+<body class="auth-page">
+  <div class="auth-glow"></div>
+  <main class="auth-card" style="max-width: 520px;">
+    <a class="auth-brand" href="index.html">foreli<span>.</span></a>
+
+    <!-- Progress -->
+    <div class="quiz-progress-wrap" style="margin-bottom: 18px;">
+      <div class="quiz-progress-text">
+        <span id="quizStepText">Question <span id="quizCur">1</span> of <span id="quizTotal">6</span></span>
+        <span id="quizPct" style="float:right;">0%</span>
+      </div>
+      <div class="quiz-progress-bar">
+        <div class="quiz-progress-fill" id="quizProgressFill" style="width: 0%;"></div>
+      </div>
+    </div>
+
+    <h1 class="auth-title" id="quizTitle">What’s your morning like?</h1>
+    <p class="auth-sub" id="quizSub">This helps Foreli tailor risk signals and weather to your routine.</p>
+
+    <form id="quizForm" novalidate>
+      <div class="auth-error" id="quizError" role="alert" hidden></div>
+
+      <!-- Question 1: City -->
+      <section class="quiz-question" data-q="city" style="display:none;">
+        <p class="quiz-q-text">Which city are you in?</p>
+        <div class="quiz-field">
+          <input type="text" id="q-city" name="city" placeholder="e.g. London" autocomplete="off">
+        </div>
+        <p class="quiz-hint">We’ll show tomorrow’s weather for your city.</p>
+      </section>
+
+      <!-- Question 2: Commute mode -->
+      <section class="quiz-question" data-q="commute_mode" style="display:none;">
+        <p class="quiz-q-text">How do you usually commute?</p>
+        <div class="quiz-choice-grid" id="q-commute-mode">
+          <button type="button" class="quiz-choice" data-val="none" title="None / work from home">
+            <span class="quiz-choice-emoji">🏠</span><span>None / WFH</span>
+          </button>
+          <button type="button" class="quiz-choice" data-val="walk" title="Walk">
+            <span class="quiz-choice-emoji">🚶</span><span>Walk</span>
+          </button>
+          <button type="button" class="quiz-choice" data-val="bike" title="Bike">
+            <span class="quiz-choice-emoji">🚲</span><span>Bike</span>
+          </button>
+          <button type="button" class="quiz-choice" data-val="drive" title="Drive">
+            <span class="quiz-choice-emoji">🚗</span><span>Drive</span>
+          </button>
+          <button type="button" class="quiz-choice" data-val="transit" title="Public transit">
+            <span class="quiz-choice-emoji">🚌</span><span>Transit</span>
+          </button>
+        </div>
+        <input type="hidden" name="commute_mode" id="q-commute-mode-input">
+      </section>
+
+      <!-- Question 3: Commute minutes -->
+      <section class="quiz-question" data-q="commute_minutes" style="display:none;">
+        <p class="quiz-q-text">How long is your one-way commute?</p>
+        <div class="quiz-field">
+          <input type="number" id="q-commute-minutes" name="commute_minutes" min="0" max="480" placeholder="minutes">
+        </div>
+        <p class="quiz-hint">Skip if you don’t commute.</p>
+      </section>
+
+      <!-- Question 4: Work type -->
+      <section class="quiz-question" data-q="work_type" style="display:none;">
+        <p class="quiz-q-text">What’s your work style?</p>
+        <div class="quiz-choice-grid" id="q-work-type">
+          <button type="button" class="quiz-choice" data-val="office" title="Office"><span class="quiz-choice-emoji">🏢</span><span>Office</span></button>
+          <button type="button" class="quiz-choice" data-val="remote" title="Remote"><span class="quiz-choice-emoji">💻</span><span>Remote</span></button>
+          <button type="button" class="quiz-choice" data-val="hybrid" title="Hybrid"><span class="quiz-choice-emoji">🔀</span><span>Hybrid</span></button>
+          <button type="button" class="quiz-choice" data-val="field" title="Field / on-site"><span class="quiz-choice-emoji">🛠️</span><span>Field</span></button>
+          <button type="button" class="quiz-choice" data-val="student" title="Student"><span class="quiz-choice-emoji">📚</span><span>Student</span></button>
+        </div>
+        <input type="hidden" name="work_type" id="q-work-type-input">
+      </section>
+
+      <!-- Question 5: Sleep -->
+      <section class="quiz-question" data-q="sleep_hours" style="display:none;">
+        <p class="quiz-q-text">How many hours do you usually sleep?</p>
+        <div class="quiz-field">
+          <input type="number" id="q-sleep-hours" name="sleep_hours" min="0" max="24" step="0.5" placeholder="e.g. 7">
+        </div>
+        <p class="quiz-hint">Helps us gauge your energy baseline.</p>
+      </section>
+
+      <!-- Question 6: Stress -->
+      <section class="quiz-question" data-q="stress_level" style="display:none;">
+        <p class="quiz-q-text">How stressed do you usually feel?</p>
+        <div class="quiz-choice-grid" id="q-stress-level">
+          <button type="button" class="quiz-choice" data-val="1" title="1 — Low"><span class="quiz-choice-emoji">😌</span><span>1 — Chill</span></button>
+          <button type="button" class="quiz-choice" data-val="2" title="2"><span class="quiz-choice-emoji">🙂</span><span>2</span></button>
+          <button type="button" class="quiz-choice" data-val="3" title="3"><span class="quiz-choice-emoji">😐</span><span>3</span></button>
+          <button type="button" class="quiz-choice" data-val="4" title="4"><span class="quiz-choice-emoji">😰</span><span>4</span></button>
+          <button type="button" class="quiz-choice" data-val="5" title="5 — High"><span class="quiz-choice-emoji">😵‍💫</span><span>5 — Intense</span></button>
+        </div>
+        <input type="hidden" name="stress_level" id="q-stress-level-input">
+      </section>
+
+      <div class="quiz-actions" style="margin-top: 22px; display:flex; gap:10px; justify-content:space-between;">
+        <button type="button" class="btn btn-ghost" id="quizPrev" style="display:none;">← Back</button>
+        <button type="button" class="btn btn-primary" id="quizNext">Next →</button>
+      </div>
+    </form>
+
+    <p class="auth-switch" style="margin-top:16px; font-size:12px;">
+      <span id="quizSkipLink">Skip for now → go to dashboard</span>
+    </p>
+  </main>
+
+  <script src="assets/js/config.js"></script>
+  <script src="assets/js/quiz.js"></script>
+</body>
+</html>

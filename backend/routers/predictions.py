@@ -5,6 +5,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .. import schemas
+from ..auth import get_current_user
 from ..db import get_db
 from ..domains import UnsupportedDomain, domain_catalog, resolve_domain
 from ..engine import refresh_predictions
@@ -22,13 +23,13 @@ def _from_row(row) -> dict:
     return d
 
 
-def _list(db, status: str):
+def _list(db, status: str, user_id: int):
     if status == "all":
-        sql = f"SELECT * FROM predictions ORDER BY {ORDER_BY}"
-        rows = db.execute(sql).fetchall()
+        sql = f"SELECT * FROM predictions WHERE user_id = ? ORDER BY {ORDER_BY}"
+        rows = db.execute(sql, (user_id,)).fetchall()
     else:
-        sql = f"SELECT * FROM predictions WHERE status = ? ORDER BY {ORDER_BY}"
-        rows = db.execute(sql, (status,)).fetchall()
+        sql = f"SELECT * FROM predictions WHERE status = ? AND user_id = ? ORDER BY {ORDER_BY}"
+        rows = db.execute(sql, (status, user_id)).fetchall()
     return [_from_row(r) for r in rows]
 
 
@@ -36,6 +37,7 @@ def _list(db, status: str):
 def list_predictions(
     status: str = Query(default="active"),
     domain: str = Query(default="personal"),
+    user=Depends(get_current_user),
     db=Depends(get_db),
 ):
     if status not in ("active", "resolved", "all"):
@@ -44,14 +46,14 @@ def list_predictions(
         resolve_domain(domain)
     except UnsupportedDomain as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    refresh_predictions(db)
-    return _list(db, status)
+    refresh_predictions(db, user_id=user["id"])
+    return _list(db, status, user["id"])
 
 
 @router.post("/refresh", response_model=List[schemas.Prediction])
-def refresh(db=Depends(get_db)):
-    refresh_predictions(db)
-    return _list(db, "active")
+def refresh(user=Depends(get_current_user), db=Depends(get_db)):
+    refresh_predictions(db, user_id=user["id"])
+    return _list(db, "active", user["id"])
 
 
 @router.get("/domains")
@@ -61,12 +63,14 @@ def list_domains():
 
 
 @router.get("/analytics")
-def analytics(db=Depends(get_db)):
+def analytics(user=Depends(get_current_user), db=Depends(get_db)):
     """Prediction analytics computed from stored predictions (real data).
 
     No values are fabricated: with no feedback recorded, accuracy is ``None``.
     """
-    rows = db.execute("SELECT * FROM predictions").fetchall()
+    rows = db.execute(
+        "SELECT * FROM predictions WHERE user_id = ?", (user["id"],)
+    ).fetchall()
     total = len(rows)
     active = resolved = 0
     by_type = {}
@@ -118,20 +122,30 @@ def analytics(db=Depends(get_db)):
 
 
 @router.get("/{prediction_id}", response_model=schemas.Prediction)
-def get_prediction(prediction_id: int, db=Depends(get_db)):
-    row = db.execute("SELECT * FROM predictions WHERE id = ?", (prediction_id,)).fetchone()
+def get_prediction(
+    prediction_id: int, user=Depends(get_current_user), db=Depends(get_db)
+):
+    row = db.execute(
+        "SELECT * FROM predictions WHERE id = ? AND user_id = ?",
+        (prediction_id, user["id"]),
+    ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail=f"Prediction {prediction_id} not found")
     return _from_row(row)
 
 
 @router.post("/{prediction_id}/feedback", response_model=schemas.Prediction)
-def submit_feedback(prediction_id: int, payload: schemas.FeedbackIn, db=Depends(get_db)):
+def submit_feedback(
+    prediction_id: int, payload: schemas.FeedbackIn, user=Depends(get_current_user), db=Depends(get_db)
+):
     """Record user feedback (accurate / partial / inaccurate) for a prediction.
 
     This is user feedback only; it does not retrain any model.
     """
-    row = db.execute("SELECT * FROM predictions WHERE id = ?", (prediction_id,)).fetchone()
+    row = db.execute(
+        "SELECT * FROM predictions WHERE id = ? AND user_id = ?",
+        (prediction_id, user["id"]),
+    ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail=f"Prediction {prediction_id} not found")
     if payload.outcome:
