@@ -1,0 +1,34 @@
+name: Prediction checks
+on:
+  push:
+    branches: [main, fix/foreli-prediction-accuracy]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  predictions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run offline checks
+        run: |
+          python -m compileall -q backend
+          python -m backend.engine_smoke_test
+          python -m backend.test_phase6_routing
+          python -m backend.test_phase7_live
+          node --check assets/js/dashboard.js
+          node --check assets/js/quiz.js
+      - name: Install API dependencies
+        run: python -m pip install -r backend/requirements.txt httpx
+      - name: Check API and predictions
+        run: |
+          python -c 'from backend.main import app'
+          python -m unittest discover -v
