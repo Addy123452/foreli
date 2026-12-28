@@ -68,6 +68,30 @@ class ApiTests(unittest.TestCase):
         })
         self.assertEqual(result.status_code, 200, result.text)
 
+    def test_session_committed_before_response(self):
+        visible = []
+
+        async def observe(scope, receive, send):
+            async def outgoing(message):
+                if message["type"] == "http.response.start":
+                    conn = db.connect()
+                    try:
+                        visible.append(conn.execute(
+                            """SELECT count(*) FROM sessions JOIN users ON users.id=sessions.user_id
+                               WHERE users.email='observed@example.test'"""
+                        ).fetchone()[0])
+                    finally:
+                        conn.close()
+                await send(message)
+
+            await app(scope, receive, outgoing)
+
+        response = TestClient(observe).post("/api/auth/register", json={
+            "email": "observed@example.test", "password": "temporary-fixture"
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(visible, [1])
+
     def test_quiz_and_travel(self):
         self.assertEqual(self.client.get("/quiz.html").status_code, 200)
         self.assertIsNone(self.client.get("/api/accident-risk/").json()["score"])

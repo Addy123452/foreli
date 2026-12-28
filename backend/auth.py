@@ -137,7 +137,7 @@ def consume_reset_token(db, token: str):
     return row["user_id"]
 
 
-def get_current_user(request: Request, db=Depends(get_db)):
+def get_current_user(request: Request, db=Depends(get_db, scope="function")):
     """FastAPI dependency: resolve the authenticated user or raise 401."""
     token = request.cookies.get(COOKIE_NAME)
     if not token:
@@ -156,7 +156,7 @@ def get_current_user(request: Request, db=Depends(get_db)):
     return dict(user)
 
 
-def get_current_user_optional(request: Request, db=Depends(get_db)):
+def get_current_user_optional(request: Request, db=Depends(get_db, scope="function")):
     """Like get_current_user but returns None instead of raising 401."""
     try:
         return get_current_user(request, db)

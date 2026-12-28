@@ -41,7 +41,7 @@ def _set_session_cookie(response: Response, token: str) -> None:
 
 
 @router.post("/register")
-def register(payload: schemas.Credentials, response: Response, db=Depends(get_db)):
+def register(payload: schemas.Credentials, response: Response, db=Depends(get_db, scope="function")):
     existing = db.execute("SELECT id FROM users WHERE email = ?", (payload.email,)).fetchone()
     if existing is not None:
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
@@ -55,7 +55,7 @@ def register(payload: schemas.Credentials, response: Response, db=Depends(get_db
 
 
 @router.post("/profile", response_model=schemas.ProfileOut)
-def save_profile(payload: schemas.ProfileIn, user=Depends(get_current_user), db=Depends(get_db)):
+def save_profile(payload: schemas.ProfileIn, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     """Save or update the user's quiz/profile data.
 
     Called right after registration so the prediction engine can personalize
@@ -97,7 +97,7 @@ def save_profile(payload: schemas.ProfileIn, user=Depends(get_current_user), db=
 
 
 @router.get("/profile", response_model=schemas.ProfileOut)
-def get_profile(user=Depends(get_current_user), db=Depends(get_db)):
+def get_profile(user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     """Return the authenticated user's profile, or a 404 if not set."""
     row = db.execute(
         "SELECT * FROM user_profiles WHERE user_id = ?", (user["id"],)
@@ -108,7 +108,7 @@ def get_profile(user=Depends(get_current_user), db=Depends(get_db)):
 
 
 @router.post("/login")
-def login(payload: schemas.Credentials, response: Response, db=Depends(get_db)):
+def login(payload: schemas.Credentials, response: Response, db=Depends(get_db, scope="function")):
     row = db.execute("SELECT * FROM users WHERE email = ?", (payload.email,)).fetchone()
     if row is None or not verify_password(payload.password, row["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password.")
@@ -118,7 +118,7 @@ def login(payload: schemas.Credentials, response: Response, db=Depends(get_db)):
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response, db=Depends(get_db)):
+def logout(request: Request, response: Response, db=Depends(get_db, scope="function")):
     token = request.cookies.get(COOKIE_NAME)
     if token:
         db.execute("DELETE FROM sessions WHERE token = ?", (token,))
@@ -137,7 +137,7 @@ def _is_local_request(request: Request) -> bool:
 
 
 @router.post("/forgot")
-def forgot(payload: schemas.ForgotIn, request: Request, db=Depends(get_db)):
+def forgot(payload: schemas.ForgotIn, request: Request, db=Depends(get_db, scope="function")):
     """Generate a reset link.
 
     When SMTP is configured (FORELI_SMTP_HOST etc.), the reset link is sent by
@@ -172,7 +172,7 @@ def forgot(payload: schemas.ForgotIn, request: Request, db=Depends(get_db)):
 
 
 @router.post("/reset")
-def reset(payload: schemas.ResetIn, response: Response, db=Depends(get_db)):
+def reset(payload: schemas.ResetIn, response: Response, db=Depends(get_db, scope="function")):
     """Complete a password reset with a valid single-use token."""
     user_id = consume_reset_token(db, payload.token)
     if user_id is None:

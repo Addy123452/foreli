@@ -84,7 +84,7 @@ def health():
 
 
 @app.get("/api/stats")
-def stats(user=Depends(get_current_user), db_conn=Depends(db.get_db)):
+def stats(user=Depends(get_current_user), db_conn=Depends(db.get_db, scope="function")):
     now = datetime.now()
     today = now.date()
     next7 = now + timedelta(days=7)

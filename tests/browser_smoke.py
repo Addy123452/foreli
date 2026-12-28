@@ -14,11 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 URL = "http://127.0.0.1:8189"
 
 
-def run(page):
+def run(page, attempt):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(URL + "/register.html")
-    page.fill("#register-email", "browser@example.test")
+    page.fill("#register-email", f"browser{attempt}@example.test")
     for key in ("password", "confirm"):
         page.fill("#register-" + key, "test-password-only")
     page.click("form button[type=submit]")
@@ -78,7 +78,10 @@ if __name__ == "__main__":
                 raise RuntimeError("Test server did not start")
             with sync_playwright() as driver:
                 browser = driver.chromium.launch(channel="chrome", headless=True)
-                run(browser.new_page())
+                for attempt in range(3):
+                    page = browser.new_page()
+                    run(page, attempt)
+                    page.close()
                 browser.close()
         finally:
             server.terminate()

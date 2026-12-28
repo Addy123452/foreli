@@ -22,7 +22,7 @@ def _get_profile(db, user_id):
 
 
 @router.get("/", response_model=schemas.AccidentRiskOut)
-def accident_risk(user=Depends(get_current_user_optional), db=Depends(get_db)):
+def accident_risk(user=Depends(get_current_user_optional), db=Depends(get_db, scope="function")):
     """Return tomorrow’s indicator or an explicit missing-data state."""
     user_id = user["id"] if user else None
     profile = _get_profile(db, user_id)

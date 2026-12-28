@@ -40,7 +40,7 @@ def list_predictions(
     status: str = Query(default="active"),
     domain: str = Query(default="personal"),
     user=Depends(get_current_user),
-    db=Depends(get_db),
+    db=Depends(get_db, scope="function"),
 ):
     if status not in ("active", "resolved", "all"):
         raise HTTPException(status_code=400, detail="status must be one of: active, resolved, all")
@@ -53,7 +53,7 @@ def list_predictions(
 
 
 @router.post("/refresh", response_model=List[schemas.Prediction])
-def refresh(user=Depends(get_current_user), db=Depends(get_db)):
+def refresh(user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     refresh_predictions(db, user_id=user["id"])
     return _list(db, "active", user["id"])
 
@@ -65,7 +65,7 @@ def list_domains():
 
 
 @router.get("/analytics")
-def analytics(user=Depends(get_current_user), db=Depends(get_db)):
+def analytics(user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     """Prediction analytics computed from stored predictions (real data).
 
     No values are fabricated: with no feedback recorded, accuracy is ``None``.
@@ -140,7 +140,7 @@ def analytics(user=Depends(get_current_user), db=Depends(get_db)):
 
 @router.get("/{prediction_id}", response_model=schemas.Prediction)
 def get_prediction(
-    prediction_id: int, user=Depends(get_current_user), db=Depends(get_db)
+    prediction_id: int, user=Depends(get_current_user), db=Depends(get_db, scope="function")
 ):
     row = db.execute(
         "SELECT * FROM predictions WHERE id = ? AND user_id = ?",
@@ -153,7 +153,7 @@ def get_prediction(
 
 @router.post("/{prediction_id}/feedback", response_model=schemas.Prediction)
 def submit_feedback(
-    prediction_id: int, payload: schemas.FeedbackIn, user=Depends(get_current_user), db=Depends(get_db)
+    prediction_id: int, payload: schemas.FeedbackIn, user=Depends(get_current_user), db=Depends(get_db, scope="function")
 ):
     """Record user feedback (accurate / partial / inaccurate) for a prediction.
 

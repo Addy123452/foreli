@@ -29,7 +29,7 @@ def list_tasks(
     status: Optional[str] = Query(default=None),
     priority: Optional[str] = Query(default=None),
     user=Depends(get_current_user),
-    db=Depends(get_db),
+    db=Depends(get_db, scope="function"),
 ):
     clauses = ["user_id = ?"]
     params = [user["id"]]
@@ -66,7 +66,7 @@ def list_tasks(
 
 
 @router.post("", response_model=schemas.Task, status_code=201)
-def create_task(payload: schemas.TaskCreate, user=Depends(get_current_user), db=Depends(get_db)):
+def create_task(payload: schemas.TaskCreate, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     now = now_iso()
     cur = db.execute(
         """INSERT INTO tasks
@@ -93,7 +93,7 @@ def create_task(payload: schemas.TaskCreate, user=Depends(get_current_user), db=
 
 
 @router.get("/{task_id}", response_model=schemas.Task)
-def get_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db)):
+def get_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     row = db.execute(
         "SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, user["id"])
     ).fetchone()
@@ -104,7 +104,7 @@ def get_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db)):
 
 @router.patch("/{task_id}", response_model=schemas.Task)
 def update_task(
-    task_id: int, payload: schemas.TaskUpdate, user=Depends(get_current_user), db=Depends(get_db)
+    task_id: int, payload: schemas.TaskUpdate, user=Depends(get_current_user), db=Depends(get_db, scope="function")
 ):
     row = db.execute(
         "SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, user["id"])
@@ -147,7 +147,7 @@ def update_task(
 
 
 @router.delete("/{task_id}", status_code=204)
-def delete_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db)):
+def delete_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     cur = db.execute(
         "DELETE FROM tasks WHERE id = ? AND user_id = ?", (task_id, user["id"])
     )
@@ -156,7 +156,7 @@ def delete_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db)
 
 
 @router.post("/{task_id}/toggle", response_model=schemas.Task)
-def toggle_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db)):
+def toggle_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     row = db.execute(
         "SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, user["id"])
     ).fetchone()
