@@ -93,6 +93,19 @@ class PredictionTests(unittest.TestCase):
         self.assertEqual(stats["baseline_brier"], 0.5)
         self.assertEqual(stats["accuracy"], 0.5)
 
+    def test_change_in_routine(self):
+        from backend.deadlines import completions, deadline_summary
+        # 60 late completions then 60 on time. Never use the current label
+        # when deciding which past rate should predict that completion.
+        history = [task(i, i - 121 + (-0.5 if i < 60 else 0.5), done=i - 121, age=200)
+                   for i in range(120)]
+        result = deadline_summary(completions(history, NOW))
+        self.assertEqual(result["evaluated"], 117)
+        self.assertEqual(result["method"], "recent")
+        self.assertLess(result["brier"], result["baseline_brier"])
+        self.assertGreater(result["accuracy"], result["baseline_accuracy"])
+        self.assertLess(result["probability"], 0.1)
+
     def test_refresh_and_isolation(self):
         with sqlite3.connect(":memory:") as db:
             db.row_factory = sqlite3.Row

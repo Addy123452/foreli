@@ -22,6 +22,7 @@ jobs:
         run: |
           python -m compileall -q backend
           python -m backend.engine_smoke_test
+          python -m backend.simulate_deadlines
           python -m backend.test_phase6_routing
           python -m backend.test_phase7_live
           node --check assets/js/dashboard.js
