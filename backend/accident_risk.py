@@ -14,103 +14,55 @@ from .weather import fetch_forecast, WeatherNotConfigured, WeatherError
 
 
 def compute_accident_risk(profile: dict, city: Optional[str] = None) -> dict:
-    """Compute a relative accident risk indicator.
-
-    Parameters
-    ----------
-    profile : dict
-        User profile fields: commute_mode, commute_minutes, work_type, etc.
-    city : str | None
-        City name for weather lookup. If None or weather unavailable, risk is
-        computed from profile factors alone.
-
-    Returns
-    -------
-    dict with keys:
-        level: "low" | "medium" | "high"
-        score: 0-100 relative score
-        factors: list of human-readable factor strings
-        weather: weather summary dict or None
-        note: disclaimer string
-    """
-    factors = []
-    score = 0
-
-    # --- Profile-based factors ---
-    commute_mode = (profile.get("commute_mode") or "none").lower()
-    commute_minutes = profile.get("commute_minutes") or 0
-    work_type = (profile.get("work_type") or "").lower()
-
-    if commute_mode == "none":
-        factors.append("No regular commute")
-    elif commute_mode in ("walk", "bike"):
-        score += 15
-        factors.append(f"{commute_mode} commute (exposed to traffic/weather)")
-    elif commute_mode == "drive":
-        score += 10
-        factors.append("Driving commute")
-    elif commute_mode == "transit":
-        score += 5
-        factors.append("Public transit commute")
-
-    if commute_minutes:
-        if commute_minutes >= 45:
-            score += 15
-            factors.append(f"Long commute ({commute_minutes} min one way)")
-        elif commute_minutes >= 20:
-            score += 8
-            factors.append(f"Moderate commute ({commute_minutes} min one way)")
-
-    if work_type in ("field", "student"):
-        score += 10
-        factors.append(f"{work_type} work (variable schedule/locations)")
-    elif work_type == "office":
-        factors.append("Office-based work")
-
-    # --- Weather-based factors ---
-    weather_summary = None
+    """Return a relative indicator only when the commute is known."""
+    mode = (profile.get("commute_mode") or "").lower()
+    minutes = profile.get("commute_minutes")
+    work = profile.get("work_type")
+    weather = None
     if city:
         try:
             forecast = fetch_forecast(city)
             if forecast and forecast.get("tomorrow"):
-                t = forecast["tomorrow"]
-                weather_summary = {
-                    "date": t["date"],
-                    "description": t["description"],
-                    "temp_min": t["temp_min"],
-                    "temp_max": t["temp_max"],
-                    "pop": t["pop"],
-                    "icon": t["icon"],
-                    "units": forecast.get("units", "metric"),
+                weather = {
+                    **forecast["tomorrow"], "city": forecast.get("city", city),
+                    "country": forecast.get("country"), "units": forecast.get("units", "metric"),
                 }
-                desc = (t["description"] or "").lower()
-                if any(k in desc for k in ("rain", "drizzle", "shower")):
-                    score += 20
-                    factors.append(f"Rain expected tomorrow ({t['pop']}% chance)")
-                if any(k in desc for k in ("snow", "sleet")):
-                    score += 25
-                    factors.append(f"Snow/sleet expected tomorrow ({t['pop']}% chance)")
-                if "clear" in desc:
-                    factors.append("Clear weather expected")
         except (WeatherNotConfigured, WeatherError):
-            weather_summary = None  # gracefully degraded
+            pass
 
-    # --- Normalize to level ---
-    if score >= 50:
-        level = "high"
-    elif score >= 25:
-        level = "medium"
+    weights = {"walk": 15, "bike": 15, "drive": 10, "transit": 5}
+    if mode not in weights:
+        skipped = mode == "none"
+        return {
+            "level": "not applicable" if skipped else "insufficient data",
+            "score": None, "weather": weather,
+            "factors": ["No regular commute" if skipped else "Commute mode is missing"],
+            "note": "Update your commute details to get a relative travel indicator.",
+        }
+
+    score = weights[mode]
+    factors = [f"Commute mode: {mode}"]
+    if minutes is None:
+        factors.append("Commute duration unknown")
+    elif minutes >= 20:
+        score += 15 if minutes >= 45 else 8
+        factors.append(f"{minutes} minutes each way")
+    if work in ("field", "student"):
+        score += 10
+        factors.append(f"Work type: {work}")
+    if weather is None:
+        factors.append("Profile only. No forecast available.")
     else:
-        level = "low"
+        conditions = set(weather.get("conditions", []))
+        if "snow" in conditions:
+            score += 25
+            factors.append("Snow or sleet in the forecast")
+        elif conditions.intersection({"rain", "drizzle", "thunderstorm"}):
+            score += 20
+            factors.append("Rain, drizzle or storms in the forecast")
 
     return {
-        "level": level,
-        "score": min(score, 100),
-        "factors": factors if factors else ["No significant risk factors detected"],
-        "weather": weather_summary,
-        "note": (
-            "This is a simple heuristic for personal awareness only — not "
-            "professional safety, medical, or insurance advice. Always follow "
-            "local traffic laws and drive according to conditions."
-        ),
+        "level": "high" if score >= 50 else "medium" if score >= 25 else "low",
+        "score": score, "factors": factors, "weather": weather,
+        "note": "Relative planning indicator only. This score is not an accident probability or safety advice.",
     }

@@ -141,13 +141,14 @@ class ProfileOut(ProfileIn):
 class WeatherOut(BaseModel):
     configured: bool
     city: Optional[str] = None
+    country: Optional[str] = None
     tomorrow: Optional[dict] = None
     note: Optional[str] = None
 
 
 class AccidentRiskOut(BaseModel):
     level: str
-    score: int
+    score: Optional[int] = None
     factors: List[str]
     weather: Optional[dict] = None
     note: str

@@ -66,18 +66,14 @@ def save_profile(payload: schemas.ProfileIn, user=Depends(get_current_user), db=
         "SELECT id FROM user_profiles WHERE user_id = ?", (user["id"],)
     ).fetchone()
     if existing is not None:
-        db.execute(
-            """UPDATE user_profiles
-               SET city = ?, commute_mode = ?, commute_minutes = ?,
-                   work_type = ?, exercise_days = ?, sleep_hours = ?,
-                   stress_level = ?
-               WHERE user_id = ?""",
-            (
-                payload.city, payload.commute_mode, payload.commute_minutes,
-                payload.work_type, payload.exercise_days, payload.sleep_hours,
-                payload.stress_level, user["id"],
-            ),
-        )
+        # Reopening the optional quiz must preserve unanswered fields.
+        changes = payload.model_dump(exclude_unset=True)
+        if changes:
+            fields = ", ".join(f"{key} = ?" for key in changes)
+            db.execute(
+                f"UPDATE user_profiles SET {fields} WHERE user_id = ?",
+                (*changes.values(), user["id"]),
+            )
         row = db.execute(
             "SELECT * FROM user_profiles WHERE user_id = ?", (user["id"],)
         ).fetchone()

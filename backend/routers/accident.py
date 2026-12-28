@@ -2,7 +2,7 @@
 
 Computes a relative commuting/travel risk indicator from the user's profile
 (quiz data at registration) and the forecasted weather. Not professional advice.
-Public endpoint — works with or without authentication (demo mode when not logged in).
+Public endpoint — works with or without authentication (no score when not logged in).
 """
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -23,11 +23,7 @@ def _get_profile(db, user_id):
 
 @router.get("/", response_model=schemas.AccidentRiskOut)
 def accident_risk(user=Depends(get_current_user_optional), db=Depends(get_db)):
-    """Return today's accident risk indicator.
-
-    Works with or without a logged-in user. Without a profile, returns a
-    demo/low-risk result based on no factors.
-    """
+    """Return tomorrow’s indicator or an explicit missing-data state."""
     user_id = user["id"] if user else None
     profile = _get_profile(db, user_id)
     if profile is None:

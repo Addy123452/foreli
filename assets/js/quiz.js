@@ -142,9 +142,10 @@
   function submitQuiz() {
     var payload = {};
     Object.keys(answers).forEach(function (k) {
-      if (answers[k] != null && answers[k] !== '') payload[k] = answers[k];
+      payload[k] = answers[k] === '' ? null : answers[k];
     });
 
+    if (payload.commute_mode === 'none') payload.commute_minutes = null;
     var btn = nextBtn;
     btn.disabled = true;
     btn.textContent = 'Saving…';
@@ -171,5 +172,24 @@
       });
   }
 
-  renderQuestion();
+  nextBtn.disabled = true;
+  fetch(API_BASE + '/api/auth/profile', { credentials: 'include' })
+    .then(function (res) {
+      if (res.status === 401) {
+        window.location.href = 'login.html';
+        return null;
+      }
+      if (res.status === 404) return {};
+      if (!res.ok) throw new Error('Could not load your profile. Reload to try again.');
+      return res.json();
+    })
+    .then(function (profile) {
+      if (!profile) return;
+      questions.forEach(function (question) {
+        if (profile[question.key] != null) answers[question.key] = profile[question.key];
+      });
+      nextBtn.disabled = false;
+      renderQuestion();
+    })
+    .catch(function (err) { showError(err.message); });
 })();

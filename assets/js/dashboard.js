@@ -19,7 +19,6 @@
   var loadState = 'loading'; // 'loading' | 'ready' | 'error'
   var errorMessage = '';
   var state = { view: 'overview', search: '', status: 'all', priority: 'all', sort: 'due' };
-  var userProfile = null;
 
   // --- DOM ---
   function $(sel) { return document.querySelector(sel); }
@@ -38,7 +37,7 @@
     modal: $('#taskModal'), modalTitle: $('#modalTitle'), taskForm: $('#taskForm'),
     taskTitle: $('#taskTitle'), taskDescription: $('#taskDescription'),
     taskStatus: $('#taskStatus'), taskPriority: $('#taskPriority'),
-    taskDue: $('#taskDue'), taskEstimate: $('#taskEstimate'), taskTags: $('#taskTags'),
+    taskDue: $('#taskDue'), taskStart: $('#taskStart'), taskEstimate: $('#taskEstimate'), taskTags: $('#taskTags'),
     saveTaskBtn: $('#saveTaskBtn'), toast: $('#toast'),
     apiStatus: $('#apiStatus'), apiStatusText: $('#apiStatusText'),
     userEmail: $('#userEmail'), logoutBtn: $('#logoutBtn'),
@@ -163,6 +162,15 @@
   }
 
   // --- data loading ---
+  function fetchPredictions(force) {
+    var request = force ? api('/api/predictions/refresh', { method: 'POST' }) : api('/api/predictions');
+    return request.then(function (items) {
+      return api('/api/predictions/analytics').then(function (analytics) {
+        return [items, analytics];
+      });
+    });
+  }
+
   function refresh() {
     loadState = 'loading';
     errorMessage = '';
@@ -170,14 +178,13 @@
     return Promise.all([
       api('/api/tasks'),
       api('/api/stats'),
-      api('/api/predictions'),
-      api('/api/predictions/analytics'),
+      fetchPredictions(false),
     ])
       .then(function (results) {
         tasks = results[0] || [];
         stats = results[1] || null;
-        predictions = results[2] || [];
-        predictionAnalytics = results[3] || null;
+        predictions = results[2][0] || [];
+        predictionAnalytics = results[2][1] || null;
         loadState = 'ready';
         render();
       })
@@ -205,14 +212,7 @@
     api('/api/auth/me')
       .then(function (user) {
         if (el.userEmail) el.userEmail.textContent = user.email;
-        return api('/api/auth/profile').then(function (profile) {
-          userProfile = profile;
-          loadWeatherAndRisk();
-        }).catch(function () {
-          // No profile set yet — that's fine, demo mode will show.
-          userProfile = null;
-          loadWeatherAndRisk();
-        });
+        loadWeatherAndRisk();
       })
       .catch(function () {
         // Not authenticated — go to login.
@@ -223,58 +223,28 @@
   // --- Weather & accident risk ---
 
   function loadWeatherAndRisk() {
-    // Always show weather card (demo mode if no profile/city/API key).
-    if (el.weatherCard) el.weatherCard.hidden = false;
-
-    if (userProfile && userProfile.city) {
-      api('/api/weather/forecast?city=' + encodeURIComponent(userProfile.city))
-        .then(function (w) {
-          renderWeather(w);
-        })
-        .catch(function () {
-          // API failed — keep demo weather showing.
-          renderWeather({ configured: false, tomorrow: null });
-        });
-    } else {
-      renderWeather({ configured: false, tomorrow: null });
-    }
-
+    // Use the same city, date and forecast snapshot as the travel indicator.
     api('/api/accident-risk/')
       .then(function (r) {
+        renderWeather(r.weather);
         renderAccidentRisk(r);
       })
       .catch(function () {
+        if (el.weatherCard) el.weatherCard.hidden = true;
         if (el.accidentCard) el.accidentCard.hidden = true;
       });
   }
 
-  function renderWeather(w) {
+  function renderWeather(t) {
     var card = el.weatherCard;
     if (!card) return;
-    if (!w.configured && !w.tomorrow) {
-      // Demo mode: show sample weather so the user can see the card.
-      card.hidden = false;
-      if (el.weatherCity) el.weatherCity.textContent = 'Demo — London';
-      if (el.weatherIcon) el.weatherIcon.textContent = '⛅';
-      if (el.weatherTemp) el.weatherTemp.textContent = '18°';
-      if (el.weatherDesc) el.weatherDesc.textContent = 'Partly cloudy (demo)';
-      if (el.weatherHigh) el.weatherHigh.textContent = '20°';
-      if (el.weatherLow) el.weatherLow.textContent = '14°';
-      if (el.weatherPop) el.weatherPop.textContent = '20%';
-      return;
-    }
-    if (!w.configured || !w.tomorrow) {
-      card.hidden = true;
-      return;
-    }
-    card.hidden = false;
-
-    var t = w.tomorrow;
+    card.hidden = !t;
+    if (!t) return;
     var icon = el.weatherIcon;
     if (icon) {
       icon.textContent = weatherIconEmoji(t.icon);
     }
-    if (el.weatherCity) el.weatherCity.textContent = (w.city ? w.city + ', ' : '') + (w.country || '');
+    if (el.weatherCity) el.weatherCity.textContent = [t.city, t.country, t.date].filter(Boolean).join(' · ');
     if (el.weatherTemp) el.weatherTemp.textContent = t.temp_max != null ? Math.round(t.temp_max) + '°' : '–°';
     if (el.weatherDesc) el.weatherDesc.textContent = t.description || '–';
     if (el.weatherHigh) el.weatherHigh.textContent = t.temp_max != null ? Math.round(t.temp_max) + '°' : '–°';
@@ -306,8 +276,9 @@
 
     if (badge) {
       badge.textContent = r.level;
-      badge.className = 'risk-badge risk-' + r.level;
+      badge.className = r.score == null ? 'risk-badge' : 'risk-badge risk-' + r.level;
     }
+    if (scoreEl) scoreEl.parentElement.hidden = r.score == null;
     if (scoreEl) scoreEl.textContent = r.score != null ? r.score : '–';
     if (factorsEl) {
       factorsEl.innerHTML = (r.factors || []).map(function (f) {
@@ -316,10 +287,8 @@
     }
     if (noteEl) noteEl.textContent = r.note || '';
 
-    // Show weather summary if available.
-    if (r.weather && el.weatherCard) {
-      // Weather already rendered above; nothing extra needed here.
-    }
+    var link = $('#editCommute');
+    if (link) link.hidden = r.score != null;
   }
 
   // --- render ---
@@ -581,7 +550,7 @@
 
   function sortPredictions(list) {
     return list.slice().sort(function (a, b) {
-      return (RISK_ORDER[a.risk_level] || 2) - (RISK_ORDER[b.risk_level] || 2);
+      return (RISK_ORDER[a.risk_level] ?? 2) - (RISK_ORDER[b.risk_level] ?? 2);
     });
   }
 
@@ -609,8 +578,19 @@
     var acc = a.feedback && a.feedback.accuracy != null ? Math.round(a.feedback.accuracy * 100) + '%' : '—';
     var byType = Object.keys(a.by_type || {}).map(function (k) {
       var t = a.by_type[k];
-      return '<span class="badge badge-tag">' + esc(k) + ' · ' + t.total + '</span>';
+      var rating = t.rated ? t.accurate + '/' + t.rated + ' rated accurate' : 'unrated';
+      return '<span class="badge badge-tag">' + esc(TYPE_LABEL[k] || k) + ' · ' + t.total + ' · ' + rating + '</span>';
     }).join('');
+    var replay = a.deadline_replay;
+    var metric = '';
+    if (replay) {
+      var result = replay.evaluated >= replay.minimum_evaluation
+        ? Math.round(replay.accuracy * 100) + '% correct vs ' +
+          Math.round(replay.baseline_accuracy * 100) + '% for the historical rate (' +
+          replay.evaluated + ' outcomes). Brier score ' + replay.brier + ' vs ' + replay.baseline_brier + ' (lower is better).'
+        : 'Collecting history · ' + replay.evaluated + ' of ' + replay.minimum_evaluation + ' outcomes evaluated.';
+      metric = '<p class="card-hint"><strong>Deadline replay</strong> · ' + esc(result) + '</p>';
+    }
     el.predictionAnalytics.innerHTML =
       '<section class="card" style="margin-bottom:16px">' +
       '<div class="card-head"><h2>Prediction analytics</h2><span class="card-hint">from stored predictions</span></div>' +
@@ -618,10 +598,10 @@
       '<article class="stat today"><div class="stat-value">' + a.total + '</div><div class="stat-label">total</div></article>' +
       '<article class="stat completed"><div class="stat-value">' + a.active + '</div><div class="stat-label">active</div></article>' +
       '<article class="stat upcoming"><div class="stat-value">' + a.resolved + '</div><div class="stat-label">resolved</div></article>' +
-      '<article class="stat overdue"><div class="stat-value">' + acc + '</div><div class="stat-label">accuracy</div></article>' +
+      '<article class="stat overdue"><div class="stat-value">' + acc + '</div><div class="stat-label">rated accurate</div></article>' +
       '</div>' +
       (byType ? '<div class="pred-factors">' + byType + '</div>' : '') +
-      '<p class="card-hint">Avg time to resolve: ' + avg + '. ' + esc(a.note) + '</p>' +
+      metric + '<p class="card-hint">Avg time to resolve: ' + avg + '. ' + esc(a.note) + '</p>' +
       '</section>';
   }
 
@@ -647,10 +627,7 @@
     var btn = el.refreshPredictionsBtn;
     btn.disabled = true;
     btn.textContent = '↻ Refreshing…';
-    api('/api/predictions/refresh', { method: 'POST' })
-      .then(function () {
-        return Promise.all([api('/api/predictions'), api('/api/predictions/analytics')]);
-      })
+    fetchPredictions(true)
       .then(function (res) {
         predictions = res[0] || [];
         predictionAnalytics = res[1] || null;
@@ -668,7 +645,7 @@
       body: JSON.stringify({ feedback: choice }),
     })
       .then(function () {
-        return Promise.all([api('/api/predictions'), api('/api/predictions/analytics')]);
+        return fetchPredictions(false);
       })
       .then(function (res) {
         predictions = res[0] || [];
@@ -715,6 +692,7 @@
     el.taskDescription.value = t.description || '';
     el.taskStatus.value = t.status || 'todo';
     el.taskPriority.value = t.priority || 'medium';
+    el.taskStart.value = t.scheduled_at ? toInputValue(t.scheduled_at) : '';
     el.taskDue.value = t.due_at ? toInputValue(t.due_at) : '';
     el.taskEstimate.value = t.estimated_minutes != null ? t.estimated_minutes : '';
     el.taskTags.value = (t.tags || []).join(', ');
@@ -746,6 +724,8 @@
 
   function handleSubmit(e) {
     e.preventDefault();
+    if (el.modal.hidden || el.modal.classList.contains('closing') || el.saveTaskBtn.disabled) return;
+    if (!el.taskForm.reportValidity()) return;
     var title = el.taskTitle.value.trim();
     if (!title) { showToast('Please enter a title.', 'error'); el.taskTitle.focus(); return; }
     var payload = {
@@ -753,6 +733,7 @@
       description: el.taskDescription.value.trim() || null,
       status: el.taskStatus.value,
       priority: el.taskPriority.value,
+      scheduled_at: el.taskStart.value ? el.taskStart.value + ':00' : null,
       due_at: el.taskDue.value ? el.taskDue.value + ':00' : null,
       estimated_minutes: el.taskEstimate.value ? parseInt(el.taskEstimate.value, 10) : null,
       tags: el.taskTags.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean),

@@ -503,7 +503,7 @@ ul { list-style: none; }
   padding-top: 10px;
   border-top: 1px solid var(--border-soft);
 }
-.weather-detail { display: flex; flex-direction: align-items; gap: 4px; font-size: 11.5px; color: var(--muted-2); }
+.weather-detail { display: flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted-2); }
 .weather-detail .label { font-weight: 600; color: var(--muted-2); }
 .weather-detail span:last-child { color: var(--text); font-weight: 500; }
 
@@ -515,6 +515,7 @@ ul { list-style: none; }
   flex-direction: column;
   gap: 12px;
 }
+.accident-score[hidden] { display: none; }
 .accident-score {
   display: flex;
   align-items: baseline;

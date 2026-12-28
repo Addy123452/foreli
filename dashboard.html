@@ -99,7 +99,7 @@
               <div class="weather-details">
                 <span class="weather-detail"><span class="label">High</span> <span id="weatherHigh">--°</span></span>
                 <span class="weather-detail"><span class="label">Low</span> <span id="weatherLow">--°</span></span>
-                <span class="weather-detail"><span class="label">Rain chance</span> <span id="weatherPop">--%</span></span>
+                <span class="weather-detail"><span class="label">Peak precipitation chance</span> <span id="weatherPop">--%</span></span>
               </div>
             </div>
           </section>
@@ -111,12 +111,13 @@
               <span class="card-hint">Relative indicator for tomorrow</span>
             </div>
             <div class="accident-display">
-              <div class="accident-score">
+              <div class="accident-score" id="travelScore">
                 <span class="score-value" id="accidentScore">--</span>
                 <span class="score-label">out of 100</span>
               </div>
               <ul class="accident-factors" id="accidentFactors"></ul>
               <p class="accident-note" id="accidentNote"></p>
+              <a id="editCommute" class="card-link" href="quiz.html" hidden>Update commute details →</a>
             </div>
           </section>
         </section>
@@ -217,6 +218,10 @@
             <input type="number" id="taskEstimate" min="1" max="10080" placeholder="e.g. 45">
           </label>
         </div>
+        <label class="field">
+          <span>Scheduled start (optional)</span>
+          <input type="datetime-local" id="taskStart">
+        </label>
         <label class="field">
           <span>Tags <small>(comma separated)</small></span>
           <input type="text" id="taskTags" placeholder="work, focus, urgent">

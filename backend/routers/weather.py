@@ -7,7 +7,7 @@ Public endpoints — no authentication required.
 from fastapi import APIRouter, HTTPException
 
 from .. import schemas
-from ..weather import fetch_forecast, weather_status
+from ..weather import fetch_forecast, weather_status, WeatherError
 
 router = APIRouter(prefix="/weather", tags=["weather"])
 
@@ -29,7 +29,7 @@ def forecast(city: str):
     """Return the forecast for a given city."""
     try:
         data = fetch_forecast(city)
-    except Exception:
+    except WeatherError:
         raise HTTPException(status_code=502, detail="Weather service unavailable")
     if data is None:
         return {
@@ -41,6 +41,7 @@ def forecast(city: str):
     return {
         "configured": True,
         "city": data.get("city"),
+        "country": data.get("country"),
         "tomorrow": data.get("tomorrow"),
         "note": None,
     }
