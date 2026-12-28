@@ -9,8 +9,8 @@ prediction engine.
 
 - `index.html` — premium dark-purple landing page.
 - `login.html` / `register.html` — authentication pages (server-side auth).
-  Registration includes an optional **quiz** (city, commute mode/distance, work
-  type, exercise, sleep, stress) used to personalize predictions.
+  The optional quiz stores city, commute mode and time, work type, sleep and stress.
+  Travel estimates use commute details, work type and the available weather forecast.
 - `dashboard.html` — interactive dashboard: Overview + Tasks + Predictions,
   plus **tomorrow's weather** and a **travel risk indicator**.
 - `backend/engine.py` — rule-based + statistical prediction engine.
@@ -26,11 +26,44 @@ prediction engine.
 **Per-user data:** every task, prediction, and profile is scoped to the
 signed-in user. Accounts do not see each other's data.
 
-The AI assistant is **not implemented yet**. Predictions use transparent
-rule-based logic plus statistical baselines; a probability value is only shown
-when there is a calibrated historical basis (never an arbitrary confidence).
-Feedback (accurate/partial/inaccurate) is stored and powers the analytics
-accuracy metric; no model retraining is claimed.
+## How predictions work
+
+| Signal | What it checks |
+| --- | --- |
+| Daily workload | Remaining booked time split at midnight, plus estimated work due that day without a booking. Thresholds are 8 and 12 hours. |
+| Weekly workload | Booked time falling within the next 168 hours plus unscheduled work due in that interval. Thresholds are 40 and 60 hours. |
+| Conflicts | Every overlapping pair of work windows, including overnight bookings. Missing starts are inferred from deadline and duration and marked as estimates. |
+| Delays | Overdue work, deadlines too close for planned work, and unplanned high-priority tasks left untouched for a week. |
+| Missed deadlines | Estimated late rate for the next completed task with a deadline, once at least three valid outcomes exist. |
+| Slowdown | Completions in the past seven days compared with the prior week. With four weeks of observed history the reference is the median of the three prior weeks. |
+
+Use **Scheduled start** and **Estimated time** on a task to describe a booking.
+Weather uses the city's UTC offset from OpenWeatherMap. The travel card shares
+that forecast, identifies profile-only estimates, and withholds a score when
+commuting details are missing or the user has no regular commute. This rule
+score is a planning aid only. It cannot estimate accident probabilities.
+
+### Measuring performance
+
+**Predictions → Prediction analytics** shows how many alerts of each type
+users rated accurate among all ratings, including partial and inaccurate.
+Missing ratings remain unscored. These ratings measure agreement and cannot
+tell us how many events the rules missed.
+
+**Deadline replay** scores one outcome at a time in completion order, holding
+out all outcomes with the same timestamp together. After three observations,
+the initial probability uses one prior late and one prior on-time outcome.
+Both the full history and the most recent 30 observations use this smoothing.
+After 20 scored outcomes the recent window is selected only when its average
+Brier score improves by more than one estimated standard error of the paired
+score differences. This is a switching heuristic, with no confidence guarantee.
+The dashboard compares accuracy at a 50% cutoff and Brier score (mean
+squared probability error, lower is better) against the cumulative baseline.
+The adaptive estimate can perform worse on individual histories.
+
+Replay uses the current saved deadlines and completions. Edits, deletions or
+missing history can change results. These are retrospective measurements.
+Real deployment performance requires observed outcomes.
 
 ## Live preview
 
@@ -79,6 +112,7 @@ works: <http://127.0.0.1:8000/login.html>.
 | POST | `/api/tasks/{id}/toggle` | Toggle done ↔ todo |
 | GET | `/api/predictions` | List predictions (`status=active\|resolved\|all`) |
 | POST | `/api/predictions/refresh` | Re-generate predictions from current tasks |
+| GET | `/api/predictions/analytics` | Per-type ratings and chronological deadline replay |
 | GET | `/api/predictions/{id}` | Get one prediction |
 
 ## Data
@@ -90,9 +124,10 @@ Schema is managed by an explicit migration list in `backend/db.py` using
 Timestamps are stored as naive local ISO 8601 strings (server and browser share
 the same machine). A later milestone will migrate to UTC + timezone.
 
-**Per-user scoping:** every task and prediction row includes a `user_id`
-foreign key to the owning account. All API endpoints filter by the authenticated
-user, so accounts never see each other's data.
+**Per-user scoping:** Task, prediction and profile queries use the signed-in account.
+Rows from before the user scoping migrations may have no owner. Those rows
+are excluded until an administrator verifies and restores their ownership.
+Back up the database before making any such changes.
 
 ## Verify
 
@@ -101,7 +136,18 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health
 python -m backend.engine_smoke_test
 python -m backend.test_phase6_routing
 python -m backend.test_phase7_live
+python -m pip install httpx
+python -m unittest discover -v
+python -m backend.simulate_deadlines
 ```
+
+The comparison in GitHub Actions runs the same 31 deterministic task scenarios
+against commit `33ffb37` and the current engine. Run it locally with
+`python -m backend.compare_predictions PATH_TO_ORIGINAL_CHECKOUT`.
+The simulation uses 400 seeded histories of 120 completions with stable or
+changing late rates. Neither check measures actual user accuracy.
+The Chrome smoke test uses a disposable database and requires Playwright and
+Chrome. Run `python tests/browser_smoke.py` from the project root.
 
 ## Authentication
 
@@ -177,7 +223,3 @@ URL (no separate frontend host needed).
   and point `assets/js/config.js` at this backend URL. For password-reset email,
   set `FORELI_SMTP_HOST`, `FORELI_SMTP_PORT`, `FORELI_SMTP_USER`,
   `FORELI_SMTP_PASS`, and `FORELI_SMTP_FROM`.
-
-> **Note:** Foreli now scopes all tasks and predictions to the signed-in user via
-> `user_id`. Accounts cannot see each other's data, so the app is safe to deploy
-> publicly once persistent storage and (optionally) SMTP email are configured.

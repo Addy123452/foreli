@@ -21,7 +21,7 @@ def _fp(*parts) -> str:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
-def _hours(mins: int) -> str:
+def _hours(mins: float) -> str:
     return f"{mins / 60:.1f} hours"
 
 
@@ -38,6 +38,11 @@ def _workload_and_conflicts(active, now):
         due = parse_dt(task.get("due_at"))
         start = parse_dt(task.get("scheduled_at"))
         duration = timedelta(minutes=minutes)
+        if start and task["status"] == "todo" and start + duration <= now:
+            # The booking has passed without a start. Keep its outstanding
+            # estimate against a future deadline until it is rescheduled.
+            start = None
+        inferred = start is None
         if start is not None:
             end = start + duration
             start = max(start, now)
@@ -60,7 +65,7 @@ def _workload_and_conflicts(active, now):
             start, end = max(now, due - duration), due
         else:
             continue
-        windows.append((start, end, task))
+        windows.append((start, end, task, inferred))
 
     for day, demand in sorted(daily.items()):
         total = sum(demand.values())
@@ -98,16 +103,16 @@ def _workload_and_conflicts(active, now):
     # All intersecting pairs, including windows spanning midnight. Touching
     # endpoints do not overlap. Compare the overlap to the shorter window.
     windows.sort(key=lambda w: (w[0], w[2]["id"]))
-    for i, (start, end, a) in enumerate(windows):
+    for i, (start, end, a, inferred_a) in enumerate(windows):
         for j in range(i + 1, len(windows)):
-            other_start, other_end, b = windows[j]
+            other_start, other_end, b, inferred_b = windows[j]
             if other_start >= end:
                 break
             overlap = min(end, other_end) - other_start
             share = overlap / min(end - start, other_end - other_start)
             key = other_start.date().isoformat()
             ids = sorted([a["id"], b["id"]])
-            inferred = not (a.get("scheduled_at") and b.get("scheduled_at"))
+            inferred = inferred_a or inferred_b
             yield {
                 "type": "conflict",
                 "title": ("Possible conflict" if inferred else "Schedule conflict") + f" on {key}",
@@ -134,16 +139,18 @@ def _delays(active, now):
         priority = task["priority"]
         important = priority in ("urgent", "high")
         risk = "medium"
+        pending = task["status"] == "todo" or (start is not None and start > now)
+        available = due - max(now, start or now) if due else None
         if due and due < now:
             elapsed = now - due
             risk = "high" if elapsed >= timedelta(days=2) or important else "medium"
             title = "is overdue"
             reason = f"Due {due:%Y-%m-%d %H:%M} and still open."
             identity = _fp("delay", task["id"])
-        elif due and ((start and start >= due) or (
-            estimate and (task["status"] == "todo" or (start and start > now))
-            and max(now, start or now) + timedelta(minutes=estimate) > due
-        )):
+        elif due and (
+            (start and start >= due) or
+            (estimate and pending and timedelta(minutes=estimate) > available)
+        ):
             risk = "high" if important else "medium"
             title = "may miss its deadline"
             reason = f"The planned start or remaining time cannot fit the work due {due:%Y-%m-%d %H:%M}."

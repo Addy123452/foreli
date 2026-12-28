@@ -93,6 +93,11 @@ class PredictionTests(unittest.TestCase):
         self.assertEqual(stats["baseline_brier"], 0.5)
         self.assertEqual(stats["accuracy"], 0.5)
 
+    def test_expired_booking_still_requires_work(self):
+        tasks = [task(1, due=8, start=-10, minutes=480)]
+        signals = _build_predictions(tasks, NOW)
+        self.assertIn("overload", [p["type"] for p in signals])
+
     def test_change_in_routine(self):
         from backend.deadlines import completions, deadline_summary
         # 60 late completions then 60 on time. Never use the current label

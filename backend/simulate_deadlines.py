@@ -17,11 +17,11 @@ def simulate(seed, early, later):
     return deadline_summary(history)
 
 
-def main():
+def main(first_seed=10000):
     # Balanced design: same two probabilities with and without a mid-series change.
     print("Synthetic deadline histories. 100 histories per setting. Lower Brier is better.")
     for early, later in [(0.2, 0.2), (0.8, 0.8), (0.2, 0.8), (0.8, 0.2)]:
-        scores = [simulate(seed, early, later) for seed in range(100)]
+        scores = [simulate(seed, early, later) for seed in range(first_seed, first_seed + 100)]
         def avg(metric):
             return mean(s[metric] for s in scores)
         print(f"Simulated {early:.0%} to {later:.0%} late: "
