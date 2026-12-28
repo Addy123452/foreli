@@ -1,30 +1,18 @@
-"""Foreli prediction engine.
-
-Transparent rule-based logic plus statistical baselines, derived from real task
-data. No arbitrary confidence values: ``probability`` is only set when there is
-a calibrated statistical basis (e.g. a historical late-completion rate with a
-minimum sample size). Every prediction stores its explanation, contributing
-factors, and a recommended preventive action.
-"""
+"""Task alerts derived from scheduled work, deadlines and completion history."""
 import hashlib
 import json
 from datetime import datetime, timedelta
+from statistics import median
 
-from .utils import now_iso, parse_dt
+from .deadlines import completions, deadline_summary
+from .utils import parse_dt
 
 ACTIVE = ("todo", "in_progress")
-
-# Daily capacity thresholds (minutes). 480 = 8h, 720 = 12h.
 DAILY_OVERLOAD_MEDIUM = 480
 DAILY_OVERLOAD_HIGH = 720
-# Weekly capacity thresholds (minutes). 2400 = 40h, 3600 = 60h.
 WEEKLY_OVERLOAD_MEDIUM = 2400
 WEEKLY_OVERLOAD_HIGH = 3600
-# Minimum sample sizes before making statistical claims.
-MIN_SAMPLES_LATE = 3
 MIN_SAMPLES_SLOWDOWN = 3
-# Cap the number of per-task delay predictions to avoid noise.
-MAX_DELAY_PREDICTIONS = 10
 
 
 def _fp(*parts) -> str:
@@ -37,297 +25,248 @@ def _hours(mins: int) -> str:
     return f"{mins / 60:.1f} hours"
 
 
-def _build_predictions(tasks, now):
-    preds = []
-    today = now.date()
-
-    active = [t for t in tasks if t["status"] in ACTIVE]
-
-    # Group active, future-dated tasks by their due date.
-    by_day = {}
-    for t in active:
-        d = parse_dt(t["due_at"])
-        if d and d.date() >= today:
-            by_day.setdefault(d.date().isoformat(), []).append(t)
-
-    # --- Daily overload (deadline / task-overload risk) ---
-    for key in sorted(by_day):
-        day_tasks = by_day[key]
-        with_est = [t for t in day_tasks if t["estimated_minutes"]]
-        est_total = sum(t["estimated_minutes"] for t in with_est)
-        if len(day_tasks) >= 2 and with_est and est_total >= DAILY_OVERLOAD_MEDIUM:
-            risk = "high" if est_total >= DAILY_OVERLOAD_HIGH else "medium"
-            ids = sorted(t["id"] for t in day_tasks)
-            preds.append({
-                "type": "overload",
-                "title": f"Overloaded day on {key}",
-                "risk_level": risk,
-                "probability": None,
-                "explanation": (
-                    f"{len(day_tasks)} active tasks are due on {key} with an estimated "
-                    f"{_hours(est_total)} of work."
-                ),
-                "factors": [
-                    f"{len(day_tasks)} tasks due the same day",
-                    f"Estimated {est_total} minutes of work",
-                    f"Exceeds the {DAILY_OVERLOAD_MEDIUM // 60}-hour daily capacity",
-                ],
-                "recommendation": "Move the largest task to a lighter day or break it into smaller pieces.",
-                "horizon": key,
-                "related_task_ids": ids,
-                "fingerprint": _fp("overload", key, ids),
-            })
-
-    # --- Unrealistic weekly workload ---
-    week_tasks = []
-    week_total = 0
-    for t in active:
-        d = parse_dt(t["due_at"])
-        if d and today <= d.date() <= today + timedelta(days=7) and t["estimated_minutes"]:
-            week_tasks.append(t)
-            week_total += t["estimated_minutes"]
-    if len(week_tasks) >= 3 and week_total >= WEEKLY_OVERLOAD_MEDIUM:
-        risk = "high" if week_total >= WEEKLY_OVERLOAD_HIGH else "medium"
-        preds.append({
-            "type": "workload",
-            "title": "Heavy workload over the next 7 days",
-            "risk_level": risk,
-            "probability": None,
-            "explanation": (
-                f"{len(week_tasks)} active tasks with estimates total {_hours(week_total)} "
-                f"across the next 7 days."
-            ),
-            "factors": [
-                f"{len(week_tasks)} tasks due this week",
-                f"Estimated {week_total} minutes total",
-            ],
-            "recommendation": "Reschedule or delegate lower-priority tasks to spread the load.",
-            "horizon": "next 7 days",
-            "related_task_ids": sorted(t["id"] for t in week_tasks),
-            "fingerprint": _fp("workload", sorted(t["id"] for t in week_tasks)),
-        })
-
-    # --- Schedule conflicts (same-day overlapping work windows) ---
-    for key in sorted(by_day):
-        day_tasks = [t for t in by_day[key] if t["due_at"] and t["estimated_minutes"]]
-        if len(day_tasks) < 2:
+def _workload_and_conflicts(active, now):
+    """Use explicit bookings when present. Otherwise infer a window ending at due."""
+    daily = {}
+    weekly = {}
+    end_week = now + timedelta(days=7)
+    windows = []
+    for task in active:
+        minutes = task.get("estimated_minutes")
+        if not minutes:
             continue
-
-        def _window(t):
-            end = parse_dt(t["due_at"])
-            start = end - timedelta(minutes=t["estimated_minutes"])
-            return (start, end, t)
-
-        windows = sorted((_window(t) for t in day_tasks), key=lambda w: w[0])
-        for i in range(len(windows)):
-            s1, e1, a = windows[i]
-            for j in range(i + 1, len(windows)):
-                s2, e2, b = windows[j]
-                if s1 < e2 and s2 < e1:  # overlap
-                    overlap = min(e1, e2) - max(s1, s2)
-                    longer = max(e1 - s1, e2 - s2)
-                    frac = overlap.total_seconds() / longer.total_seconds() if longer else 0
-                    risk = "high" if frac >= 0.5 else "medium"
-                    ids = sorted([a["id"], b["id"]])
-                    preds.append({
-                        "type": "conflict",
-                        "title": f"Scheduling conflict on {key}",
-                        "risk_level": risk,
-                        "probability": None,
-                        "explanation": (
-                            f"'{a['title']}' and '{b['title']}' overlap on {key} "
-                            f"(estimated work windows overlap by {int(frac * 100)}%)."
-                        ),
-                        "factors": [
-                            f"'{a['title']}' and '{b['title']}' share the same window",
-                            f"Overlap ~{int(frac * 100)}% of a task's duration",
-                        ],
-                        "recommendation": "Stagger their start times or move one to a different day.",
-                        "horizon": key,
-                        "related_task_ids": ids,
-                        "fingerprint": _fp("conflict", key, ids),
-                    })
-                    break  # one conflict per task is enough to avoid noise
-
-    # --- Delay risk (overdue or stalled tasks) ---
-    delay_candidates = []
-    for t in active:
-        d = parse_dt(t["due_at"])
-        if d and d < now:
-            overdue_days = (now.date() - d.date()).days
-            delay_candidates.append((0, overdue_days, t))
-        elif not d and t["priority"] in ("urgent", "high"):
-            created = parse_dt(t["created_at"])
-            if created and created < now - timedelta(days=7):
-                delay_candidates.append((1, 0, t))
-
-    # Most severe first: overdue before stalled; then by days overdue desc, priority.
-    def _delay_key(item):
-        kind, days, t = item
-        prio = {"urgent": 0, "high": 1, "medium": 2, "low": 3}[t["priority"]]
-        return (kind, -days, prio)
-
-    delay_candidates.sort(key=_delay_key)
-    for kind, days, t in delay_candidates[:MAX_DELAY_PREDICTIONS]:
-        if kind == 0:
-            risk = "high" if days >= 2 or t["priority"] in ("urgent", "high") else "medium"
-            preds.append({
-                "type": "delay",
-                "title": f"'{t['title']}' is overdue",
-                "risk_level": risk,
-                "probability": None,
-                "explanation": (
-                    f"This task was due on {parse_dt(t['due_at']).strftime('%Y-%m-%d %H:%M')} "
-                    f"and is still active."
-                ),
-                "factors": [f"Overdue by {days} day(s)", f"Priority: {t['priority']}"],
-                "recommendation": "Reschedule it to a concrete new deadline or mark it done.",
-                "horizon": "today",
-                "related_task_ids": [t["id"]],
-                "fingerprint": _fp("delay", t["id"]),
-            })
-        else:
-            preds.append({
-                "type": "delay",
-                "title": f"'{t['title']}' has no deadline",
-                "risk_level": "medium",
-                "probability": None,
-                "explanation": "This high/urgent task has no due date and has been open for over a week.",
-                "factors": ["No due date set", f"Priority: {t['priority']}"],
-                "recommendation": "Assign a due date so Foreli can schedule it.",
-                "horizon": "this week",
-                "related_task_ids": [t["id"]],
-                "fingerprint": _fp("delay", "nodeadline", t["id"]),
-            })
-
-    # --- Repeated missed deadlines (calibrated statistical baseline) ---
-    completed_with_deadline = [
-        t for t in tasks
-        if t["status"] == "done" and t["completed_at"] and t["due_at"]
-    ]
-    if len(completed_with_deadline) >= MIN_SAMPLES_LATE:
-        late = []
-        for t in completed_with_deadline:
-            done_at = parse_dt(t["completed_at"])
-            due_at = parse_dt(t["due_at"])
-            if done_at and due_at and done_at > due_at:
-                late.append(t)
-        late_rate = len(late) / len(completed_with_deadline)
-        if late_rate >= 0.5:
-            risk = "high" if late_rate >= 0.7 else "medium"
-            preds.append({
-                "type": "missed",
-                "title": "Deadlines are frequently missed",
-                "risk_level": risk,
-                "probability": round(late_rate, 3),
-                "explanation": (
-                    f"{len(late)} of the last {len(completed_with_deadline)} completed tasks with "
-                    f"deadlines were finished after their due date."
-                ),
-                "factors": [
-                    f"Historical late rate: {late_rate:.0%}",
-                    f"Sample: {len(completed_with_deadline)} completed tasks with deadlines",
-                ],
-                "recommendation": "Pad estimates by 25–50% and review daily workload before committing.",
-                "horizon": "ongoing",
-                "related_task_ids": [],
-                "fingerprint": _fp("missed"),
-            })
-
-    # --- Completion slowdown (this week vs last week) ---
-    def _completed_between(start, end):
-        count = 0
-        for t in tasks:
-            if t["status"] != "done" or not t["completed_at"]:
+        due = parse_dt(task.get("due_at"))
+        start = parse_dt(task.get("scheduled_at"))
+        duration = timedelta(minutes=minutes)
+        if start is not None:
+            end = start + duration
+            start = max(start, now)
+            if end <= start:
                 continue
-            cd = parse_dt(t["completed_at"])
-            if cd and start <= cd < end:
-                count += 1
-        return count
+            # Split explicit bookings at midnight and clip the rolling week.
+            cursor = start
+            while cursor < end:
+                next_day = datetime.combine(cursor.date() + timedelta(days=1), datetime.min.time())
+                stop = min(next_day, end)
+                daily.setdefault(cursor.date(), {})[task["id"]] = (stop - cursor).total_seconds() / 60
+                cursor = stop
+            if start < end_week:
+                weekly[task["id"]] = (min(end_week, end) - start).total_seconds() / 60
+        elif due and due > now:
+            # An unscheduled estimate is deadline demand, not a known booking.
+            daily.setdefault(due.date(), {})[task["id"]] = minutes
+            if due <= end_week:
+                weekly[task["id"]] = minutes
+            start, end = max(now, due - duration), due
+        else:
+            continue
+        windows.append((start, end, task))
+
+    for day, demand in sorted(daily.items()):
+        total = sum(demand.values())
+        if total < DAILY_OVERLOAD_MEDIUM:
+            continue
+        ids = sorted(demand)
+        key = day.isoformat()
+        yield {
+            "type": "overload", "title": f"Heavy day on {key}",
+            "risk_level": "high" if total >= DAILY_OVERLOAD_HIGH else "medium",
+            "probability": None,
+            "explanation": f"{len(ids)} task(s) account for {_hours(total)} on {key}.",
+            "factors": ["Scheduled time plus unscheduled work due that day",
+                        f"Daily threshold {DAILY_OVERLOAD_MEDIUM // 60} hours"],
+            "recommendation": "Move work to a lighter day or split the largest task.",
+            "horizon": key, "related_task_ids": ids,
+            "fingerprint": _fp("overload", key, ids),
+        }
+
+    total = sum(weekly.values())
+    if total >= WEEKLY_OVERLOAD_MEDIUM:
+        ids = sorted(weekly)
+        yield {
+            "type": "workload", "title": "Heavy workload over the next 7 days",
+            "risk_level": "high" if total >= WEEKLY_OVERLOAD_HIGH else "medium",
+            "probability": None,
+            "explanation": f"{len(ids)} task(s) account for {_hours(total)} over the next 7 days.",
+            "factors": ["Scheduled time plus unscheduled work due within 168 hours",
+                        f"Weekly threshold {WEEKLY_OVERLOAD_MEDIUM // 60} hours"],
+            "recommendation": "Reschedule or delegate lower-priority work.",
+            "horizon": "next 7 days", "related_task_ids": ids,
+            "fingerprint": _fp("workload", ids),
+        }
+
+    # All intersecting pairs, including windows spanning midnight. Touching
+    # endpoints do not overlap. Compare the overlap to the shorter window.
+    windows.sort(key=lambda w: (w[0], w[2]["id"]))
+    for i, (start, end, a) in enumerate(windows):
+        for j in range(i + 1, len(windows)):
+            other_start, other_end, b = windows[j]
+            if other_start >= end:
+                break
+            overlap = min(end, other_end) - other_start
+            share = overlap / min(end - start, other_end - other_start)
+            key = other_start.date().isoformat()
+            ids = sorted([a["id"], b["id"]])
+            inferred = not (a.get("scheduled_at") and b.get("scheduled_at"))
+            yield {
+                "type": "conflict",
+                "title": ("Possible conflict" if inferred else "Schedule conflict") + f" on {key}",
+                "risk_level": "high" if share >= 0.5 else "medium",
+                "probability": None,
+                "explanation": (
+                    f"'{a['title']}' and '{b['title']}' overlap by "
+                    f"{overlap.total_seconds() / 60:.0f} minutes on {key}."
+                ),
+                "factors": [f"{share:.0%} of the shorter work window",
+                            "Start inferred from a deadline" if inferred else "Both starts scheduled"],
+                "recommendation": "Stagger the start times or change one deadline.",
+                "horizon": key, "related_task_ids": ids,
+                "fingerprint": _fp("conflict", key, ids),
+            }
+
+
+def _delays(active, now):
+    for task in active:
+        due = parse_dt(task.get("due_at"))
+        start = parse_dt(task.get("scheduled_at"))
+        updated = parse_dt(task.get("updated_at")) or parse_dt(task.get("created_at"))
+        estimate = task.get("estimated_minutes")
+        priority = task["priority"]
+        important = priority in ("urgent", "high")
+        risk = "medium"
+        if due and due < now:
+            elapsed = now - due
+            risk = "high" if elapsed >= timedelta(days=2) or important else "medium"
+            title = "is overdue"
+            reason = f"Due {due:%Y-%m-%d %H:%M} and still open."
+            identity = _fp("delay", task["id"])
+        elif due and ((start and start >= due) or (
+            estimate and (task["status"] == "todo" or (start and start > now))
+            and max(now, start or now) + timedelta(minutes=estimate) > due
+        )):
+            risk = "high" if important else "medium"
+            title = "may miss its deadline"
+            reason = f"The planned start or remaining time cannot fit the work due {due:%Y-%m-%d %H:%M}."
+            identity = _fp("delay", "shortfall", task["id"])
+        elif not due and important and updated and now - updated >= timedelta(days=7) and not (
+            start and (start >= now or start + timedelta(minutes=estimate or 0) > now)
+        ):
+            title = "has no deadline"
+            reason = "No deadline and no updates in at least a week."
+            identity = _fp("delay", "nodeadline", task["id"])
+        else:
+            continue
+        yield {
+            "type": "delay", "title": f"'{task['title']}' {title}",
+            "risk_level": risk, "probability": None, "explanation": reason,
+            "factors": [f"Priority: {priority}", reason],
+            "recommendation": "Review progress and set a realistic deadline.",
+            "horizon": due.date().isoformat() if due else "this week",
+            "related_task_ids": [task["id"]], "fingerprint": identity,
+        }
+
+
+def _patterns(events, now):
+    summary = deadline_summary(events)
+    probability = summary["probability"]
+    if probability is not None and probability >= 0.5:
+        yield {
+            "type": "missed", "title": "Watch the next deadline",
+            "risk_level": "high" if probability >= 0.7 else "medium",
+            "probability": probability,
+            "explanation": (
+                f"{summary['late']} of {summary['completed']} completed tasks with deadlines "
+                "finished late. The percentage estimates lateness for the next completion with a deadline."
+            ),
+            "factors": [f"History size: {summary['completed']}",
+                        f"Estimate: {summary['method']}" + (" (last 30)" if summary["method"] == "recent" else "")],
+            "recommendation": "Review recent late tasks before setting your next deadline.",
+            "horizon": "next completion", "related_task_ids": [],
+            "fingerprint": _fp("missed"),
+        }
 
     week = timedelta(days=7)
-    last_week = _completed_between(now - 2 * week, now - week)
-    this_week = _completed_between(now - week, now)
-    if last_week >= MIN_SAMPLES_SLOWDOWN and this_week < last_week * 0.5:
-        risk = "high" if this_week == 0 else "medium"
-        preds.append({
-            "type": "slowdown",
-            "title": "Completion pace has dropped",
-            "risk_level": risk,
+    counts = [0] * 4
+    for completed, _ in events:
+        index = (now - completed) // week
+        if 0 <= index < len(counts):
+            counts[index] += 1
+    # Ignore a one-off spike when four weeks of history are available.
+    enough_history = bool(events and events[0][0] <= now - 4 * week)
+    reference = median(counts[1:]) if enough_history else counts[1]
+    label = "median of three previous weeks" if enough_history else "previous week"
+    if reference >= MIN_SAMPLES_SLOWDOWN and counts[0] < reference * 0.5:
+        yield {
+            "type": "slowdown", "title": "Completion pace has dropped",
+            "risk_level": "high" if counts[0] == 0 else "medium",
             "probability": None,
-            "explanation": (
-                f"You completed {this_week} task(s) in the last 7 days versus {last_week} "
-                f"in the previous 7 days."
-            ),
-            "factors": [
-                f"{last_week} completions last week",
-                f"{this_week} completions this week",
-            ],
-            "recommendation": "Review what changed and reschedule non-essential work.",
-            "horizon": "this week",
-            "related_task_ids": [],
+            "explanation": f"{counts[0]} completions in the last 7 days vs {reference} ({label}).",
+            "factors": [f"Last seven days: {counts[0]}", f"Baseline: {reference} ({label})"],
+            "recommendation": "Check for blocked tasks and reschedule non-essential work.",
+            "horizon": "this week", "related_task_ids": [],
             "fingerprint": _fp("slowdown"),
-        })
-
-    return preds
+        }
 
 
-def refresh_predictions(db, user_id=None):
-    """Reconcile predictions against current task data.
+def _build_predictions(tasks, now):
+    observed = [t for t in tasks if (parse_dt(t.get("created_at")) or now) <= now]
+    active = [t for t in observed if t["status"] in ACTIVE]
+    return [
+        *_workload_and_conflicts(active, now),
+        *_delays(active, now),
+        *_patterns(completions(observed, now), now),
+    ]
 
-    Inserts new predictions and resolves ones whose underlying condition no
-    longer holds. Returns ``(inserted, resolved)`` counts.
 
-    When ``user_id`` is provided, only that user's tasks and predictions are
-    considered.
-    """
-    now = datetime.now()
-    if user_id is not None:
-        tasks = [
-            dict(r)
-            for r in db.execute("SELECT * FROM tasks WHERE user_id = ?", (user_id,)).fetchall()
-        ]
-    else:
-        tasks = [dict(r) for r in db.execute("SELECT * FROM tasks").fetchall()]
-    for t in tasks:
-        t["tags"] = json.loads(t.get("tags") or "[]")
+def refresh_predictions(db, user_id, *, now=None):
+    """Reconcile one user's alerts, preserving ratings and the original issue time."""
+    if user_id is None:
+        raise ValueError("A user is required to refresh predictions")
+    if not db.in_transaction:
+        # Concurrent dashboard loads must not both insert the same new alert.
+        db.execute("BEGIN IMMEDIATE")
+    now = now or datetime.now()
+    stamp = now.isoformat(timespec="seconds")
+    tasks = [dict(row) for row in db.execute(
+        "SELECT * FROM tasks WHERE user_id = ? ORDER BY id", (user_id,)
+    )]
+    alerts = {p["fingerprint"]: p for p in _build_predictions(tasks, now)}
+    existing = db.execute(
+        """SELECT * FROM predictions WHERE user_id = ? AND status = 'active'
+           ORDER BY (feedback IS NOT NULL) DESC, id""", (user_id,)
+    ).fetchall()
 
-    new_preds = _build_predictions(tasks, now)
-    if user_id is not None:
-        existing = db.execute(
-            "SELECT * FROM predictions WHERE status = 'active' AND user_id = ?", (user_id,)
-        ).fetchall()
-    else:
-        existing = db.execute("SELECT * FROM predictions WHERE status = 'active'").fetchall()
-    existing_by_fp = {r["fingerprint"]: r for r in existing}
-    new_by_fp = {p["fingerprint"]: p for p in new_preds}
+    fields = ("type", "title", "risk_level", "probability", "explanation", "factors",
+              "recommendation", "horizon", "related_task_ids")
 
-    created_at = now_iso()
-    inserted = 0
-    for fp, p in new_by_fp.items():
-        if fp not in existing_by_fp:
-            db.execute(
-                """INSERT INTO predictions
-                   (type, title, risk_level, probability, explanation, factors,
-                    recommendation, horizon, related_task_ids, fingerprint, status,
-                    actual_outcome, feedback, created_at, user_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, NULL, ?, ?)""",
-                (
-                    p["type"], p["title"], p["risk_level"], p["probability"],
-                    p["explanation"], json.dumps(p["factors"]), p["recommendation"],
-                    p["horizon"], json.dumps(p["related_task_ids"]), fp, created_at,
-                    user_id,
-                ),
-            )
-            inserted += 1
+    def values(alert):
+        return tuple(json.dumps(alert[k]) if isinstance(alert[k], list) else alert[k]
+                     for k in fields)
 
     resolved = 0
-    for fp, r in existing_by_fp.items():
-        if fp not in new_by_fp:
+    for row in existing:
+        alert = alerts.pop(row["fingerprint"], None)
+        if alert is None:
             db.execute(
-                "UPDATE predictions SET status = 'resolved', actual_outcome = ?, resolved_at = ? WHERE id = ?",
-                ("Risk no longer applies (underlying task data changed).", created_at, r["id"]),
+                """UPDATE predictions SET status = 'resolved', resolved_at = ?
+                   WHERE id = ? AND user_id = ?""", (stamp, row["id"], user_id)
             )
             resolved += 1
+        else:
+            current = values(alert)
+            if current != tuple(row[k] for k in fields):
+                db.execute(
+                    """UPDATE predictions SET type=?, title=?, risk_level=?, probability=?,
+                       explanation=?, factors=?, recommendation=?, horizon=?, related_task_ids=?
+                       WHERE id=? AND user_id=?""", (*current, row["id"], user_id)
+                )
 
-    return inserted, resolved
+    for fp, alert in alerts.items():
+        db.execute(
+            """INSERT INTO predictions
+               (type, title, risk_level, probability, explanation, factors, recommendation,
+                horizon, related_task_ids, fingerprint, created_at, user_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (*values(alert), fp, stamp, user_id)
+        )
+    return len(alerts), resolved

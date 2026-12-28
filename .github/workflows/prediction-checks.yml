@@ -12,10 +12,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Run offline checks
@@ -26,6 +26,14 @@ jobs:
           python -m backend.test_phase7_live
           node --check assets/js/dashboard.js
           node --check assets/js/quiz.js
+      - name: Get the reference implementation
+        uses: actions/checkout@v6
+        with:
+          ref: 33ffb3775d3c5ca8611a2b93456f13a82ede389a
+          path: .baseline
+          persist-credentials: false
+      - name: Compare deterministic scenarios
+        run: python -m backend.compare_predictions .baseline
       - name: Install API dependencies
         run: python -m pip install -r backend/requirements.txt httpx
       - name: Check API and predictions

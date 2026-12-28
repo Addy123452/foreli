@@ -18,8 +18,9 @@ def parse_dt(value):
     if not value:
         return None
     try:
-        return datetime.fromisoformat(value)
-    except (TypeError, ValueError):
+        dt = datetime.fromisoformat(value)
+        return dt.astimezone().replace(tzinfo=None) if dt.tzinfo else dt
+    except (TypeError, ValueError, OverflowError, OSError):
         return None
 
 

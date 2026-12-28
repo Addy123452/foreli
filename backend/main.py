@@ -154,6 +154,12 @@ def serve_register():
     return FileResponse(ROOT / "register.html")
 
 
+@app.get("/quiz", include_in_schema=False)
+@app.get("/quiz.html", include_in_schema=False)
+def serve_quiz():
+    return FileResponse(ROOT / "quiz.html")
+
+
 @app.get("/forgot", include_in_schema=False)
 @app.get("/forgot.html", include_in_schema=False)
 def serve_forgot():

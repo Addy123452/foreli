@@ -1,5 +1,6 @@
 """Prediction endpoints for the Foreli API."""
 import json
+from datetime import datetime
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -9,6 +10,7 @@ from ..auth import get_current_user
 from ..db import get_db
 from ..domains import UnsupportedDomain, domain_catalog, resolve_domain
 from ..engine import refresh_predictions
+from ..deadlines import completions, deadline_summary
 from ..utils import now_iso, parse_dt
 
 router = APIRouter(prefix="/predictions", tags=["predictions"])
@@ -73,7 +75,10 @@ def analytics(user=Depends(get_current_user), db=Depends(get_db)):
     ).fetchall()
     total = len(rows)
     active = resolved = 0
-    by_type = {}
+    by_type = {
+        name: {"total": 0, "active": 0, "resolved": 0, "rated": 0, "accurate": 0}
+        for name in resolve_domain("personal")[1]["prediction_types"]
+    }
     by_risk = {"low": 0, "medium": 0, "high": 0}
     resolve_hours = []
     feedback = {"accurate": 0, "partial": 0, "inaccurate": 0}
@@ -87,7 +92,7 @@ def analytics(user=Depends(get_current_user), db=Depends(get_db)):
 
         by_risk[r["risk_level"]] = by_risk.get(r["risk_level"], 0) + 1
 
-        bucket = by_type.setdefault(r["type"], {"total": 0, "active": 0, "resolved": 0})
+        bucket = by_type.setdefault(r["type"], {"total": 0, "active": 0, "resolved": 0, "rated": 0, "accurate": 0})
         bucket["total"] += 1
         if status in ("active", "resolved"):
             bucket[status] += 1
@@ -100,6 +105,17 @@ def analytics(user=Depends(get_current_user), db=Depends(get_db)):
 
         if r["feedback"] in feedback:
             feedback[r["feedback"]] += 1
+            bucket["rated"] += 1
+            bucket["accurate"] += int(r["feedback"] == "accurate")
+
+    for bucket in by_type.values():
+        bucket["feedback_accuracy"] = (
+            round(bucket["accurate"] / bucket["rated"], 3) if bucket["rated"] else None
+        )
+    history = [dict(row) for row in db.execute(
+        """SELECT status, completed_at, created_at, due_at FROM tasks
+           WHERE user_id = ? AND status = 'done' ORDER BY id""", (user["id"],)
+    )]
 
     feedback_total = sum(feedback.values())
     avg_hours = round(sum(resolve_hours) / len(resolve_hours), 2) if resolve_hours else None
@@ -111,12 +127,13 @@ def analytics(user=Depends(get_current_user), db=Depends(get_db)):
         "active": active,
         "resolved": resolved,
         "by_type": by_type,
+        "deadline_replay": deadline_summary(completions(history, datetime.now())),
         "by_risk": by_risk,
         "resolution": {"resolved": len(resolve_hours), "avg_hours": avg_hours},
         "feedback": {**feedback, "total": feedback_total, "accuracy": accuracy},
         "note": (
-            "Computed from stored predictions. Feedback-based accuracy requires "
-            "user feedback; none is fabricated."
+            "Ratings reflect user feedback. Deadline replay estimates the next outcome "
+            "using earlier completions and the deadlines currently saved."
         ),
     }
 

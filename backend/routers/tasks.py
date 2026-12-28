@@ -71,8 +71,8 @@ def create_task(payload: schemas.TaskCreate, user=Depends(get_current_user), db=
     cur = db.execute(
         """INSERT INTO tasks
            (title, description, status, priority, due_at, scheduled_at,
-            estimated_minutes, tags, created_at, updated_at, user_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            estimated_minutes, tags, created_at, updated_at, completed_at, user_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             payload.title,
             payload.description,
@@ -84,6 +84,7 @@ def create_task(payload: schemas.TaskCreate, user=Depends(get_current_user), db=
             json.dumps(payload.tags),
             now,
             now,
+            now if payload.status == "done" else None,
             user["id"],
         ),
     )
@@ -129,7 +130,7 @@ def update_task(
         set_parts.append(f"{key} = ?")
         params.append(value)
 
-    if "status" in updates:
+    if "status" in updates and updates["status"] != row["status"]:
         if updates["status"] == "done":
             set_parts.append("completed_at = ?")
             params.append(now_iso())

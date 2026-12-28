@@ -5,7 +5,7 @@ Run from the project root:
     python -m backend.engine_smoke_test
 
 Uses a fixed reference time so results are deterministic, and asserts every
-prediction type fires with the expected risk level and (where calibrated) the
+prediction type fires with the expected risk level and (where estimated) the
 expected probability.
 """
 from datetime import datetime
@@ -16,7 +16,7 @@ NOW = datetime(2026, 10, 16, 12, 0, 0)
 
 
 def task(id, title, status="todo", priority="medium", due=None, est=None,
-         completed=None, created="2026-10-01T09:00:00"):
+         completed=None, created="2026-08-01T09:00:00"):
     return {
         "id": id, "title": title, "description": None, "status": status,
         "priority": priority, "due_at": due, "scheduled_at": None,
@@ -44,6 +44,10 @@ def build():
         task(10, "lw2", status="done", completed="2026-10-04T10:00:00"),
         task(11, "lw3", status="done", completed="2026-10-05T10:00:00"),
         task(12, "tw1", status="done", completed="2026-10-15T10:00:00"),
+        # A second busy week supports the three-week median.
+        task(16, "older1", status="done", completed="2026-09-26T10:00:00"),
+        task(17, "older2", status="done", completed="2026-09-27T10:00:00"),
+        task(18, "older3", status="done", completed="2026-09-28T10:00:00"),
         # Weekly workload: large estimates spread over the next few days.
         task(13, "W1", due="2026-10-17T10:00:00", est=600),
         task(14, "W2", due="2026-10-18T10:00:00", est=600),
@@ -72,9 +76,9 @@ def main():
     assert all(p["risk_level"] == "medium" for p in by_type["workload"]), "workload should be medium"
     # Conflict: A/B and B/C overlap ~50% -> high.
     assert any(p["risk_level"] == "high" for p in by_type["conflict"]), "conflict should be high"
-    # Missed: 3/3 late -> probability 1.0, high.
+    # Missed: 3/3 late -> smoothed estimate 4/5, high.
     missed = by_type["missed"][0]
-    assert missed["probability"] == 1.0, f"missed prob {missed['probability']}"
+    assert missed["probability"] == 0.8, f"missed prob {missed['probability']}"
     assert missed["risk_level"] == "high", "missed should be high"
     # Slowdown: 1 vs 3 -> medium, no probability.
     slow = by_type["slowdown"][0]

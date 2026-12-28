@@ -89,7 +89,7 @@
   function restoreAnswer(q) {
     var saved = answers[q.key];
     if (q.type === 'text' || q.type === 'number') {
-      var input = form.querySelector('#q-' + q.key);
+      var input = form.elements.namedItem(q.key);
       if (input) input.value = saved != null ? saved : '';
     } else if (q.type === 'choice') {
       updateChoiceUI(q.key);
@@ -98,7 +98,7 @@
 
   function captureAnswer(q) {
     if (q.type === 'text' || q.type === 'number') {
-      var input = form.querySelector('#q-' + q.key);
+      var input = form.elements.namedItem(q.key);
       var v = input ? input.value.trim() : '';
       answers[q.key] = v === '' ? null : (q.type === 'number' ? parseFloat(v) : v);
     } else if (q.type === 'choice') {
@@ -123,6 +123,8 @@
   });
 
   nextBtn.addEventListener('click', function () {
+    var input = form.elements.namedItem(questions[current].key);
+    if (input && !input.reportValidity()) return;
     captureAnswer(questions[current]);
     if (current < questions.length - 1) {
       current++;
