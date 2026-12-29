@@ -60,8 +60,11 @@ def run(page, attempt):
 
 
 if __name__ == "__main__":
+    url = os.getenv("FORELI_DATABASE_URL")
+    if url and not url.endswith("@localhost:5432/foreli_test"):
+        raise RuntimeError("Use only a disposable local PostgreSQL test database")
     with tempfile.TemporaryDirectory() as tmp:
-        env = dict(os.environ, FORELI_DB_PATH=str(Path(tmp) / "browser.db"),
+        env = dict(os.environ, DATABASE_URL="", POSTGRES_URL="", VERCEL="0", FORELI_DB_PATH=str(Path(tmp) / "browser.db"),
                    FORELI_WEATHER_API_KEY="", FORELI_COOKIE_SECURE="0")
         server = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.main:app",
                                    "--host", "127.0.0.1", "--port", "8189"], cwd=ROOT, env=env)

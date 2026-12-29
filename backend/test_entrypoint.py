@@ -12,6 +12,9 @@ from main import app
 
 class DeploymentTests(unittest.TestCase):
     def test_frontend_and_database(self):
+        self.enterContext(patch.dict("os.environ", {
+            "VERCEL": "0", "FORELI_DATABASE_URL": "", "DATABASE_URL": "", "POSTGRES_URL": "",
+        }))
         with tempfile.TemporaryDirectory() as folder:
             with patch.object(db, "DB_PATH", Path(folder) / "test.db"), TestClient(app) as client:
                 for path in ("/", "/login", "/register", "/assets/js/auth.js", "/dashboard"):

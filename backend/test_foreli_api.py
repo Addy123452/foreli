@@ -56,6 +56,9 @@ class WeatherTests(unittest.TestCase):
 
 class ApiTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", {
+            "VERCEL": "0", "FORELI_DATABASE_URL": "", "DATABASE_URL": "", "POSTGRES_URL": "",
+        }))
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(db, "DB_PATH", Path(directory) / "test.db"))
         self.enterContext(patch.dict(os.environ, {"FORELI_WEATHER_API_KEY": "", "FORELI_COOKIE_SECURE": "0"}))

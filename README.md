@@ -2,7 +2,7 @@
 
 An AI-powered personal prediction system. This is an in-progress, incremental
 build. Implemented so far: an interactive dashboard (Overview, Tasks,
-Predictions) backed by a real FastAPI + SQLite backend and a transparent
+Predictions) backed by a real FastAPI + PostgreSQL or SQLite backend and a transparent
 prediction engine.
 
 ## What exists today
@@ -14,13 +14,13 @@ prediction engine.
 - `dashboard.html` — interactive dashboard: Overview + Tasks + Predictions,
   plus **tomorrow's weather** and a **travel risk indicator**.
 - `backend/engine.py` — rule-based + statistical prediction engine.
-- `backend/auth.py` — PBKDF2 password hashing + SQLite-backed sessions +
+- `backend/auth.py` — PBKDF2 password hashing + database-backed sessions +
   optional SMTP email for password reset.
 - `backend/weather.py` — OpenWeatherMap forecast (requires
   `FORELI_WEATHER_API_KEY`; gracefully degraded if unset).
 - `backend/accident_risk.py` — transparent heuristic travel-risk indicator
   (profile + weather based; not professional advice).
-- `backend/` — FastAPI app with SQLite persistence (no in-memory demo data).
+- `backend/` — FastAPI app with PostgreSQL or SQLite persistence (no in-memory demo data).
 - `assets/` — frontend CSS and JS.
 
 **Per-user data:** every task, prediction, and profile is scoped to the
@@ -152,7 +152,7 @@ Chrome. Run `python tests/browser_smoke.py` from the project root.
 ## Authentication
 
 - Passwords are hashed with PBKDF2-HMAC-SHA256 (per-user salt); sessions are
-  random tokens stored in SQLite and sent as an **HttpOnly** cookie.
+  random tokens stored in the database and sent as an **HttpOnly** cookie.
 - `/api/tasks*`, `/api/predictions*`, and `/api/stats` require a valid session
   (401 otherwise). `GET /api/health` and the auth routes are public.
 - Register at `/register.html`, sign in at `/login.html`. The dashboard redirects
@@ -187,25 +187,22 @@ frontend files.
 
 ## Deployment (Vercel)
 
-Foreli is a static frontend plus a separate FastAPI/SQLite backend.
+Deploy the repository root with the FastAPI preset. The root `main.py`
+serves both the frontend and the API. Leave `window.FORELI_API_BASE` empty.
 
-- **Frontend → Vercel:** deploy the repo root as a static site. `vercel.json`
-  adds rewrites for `/login`, `/register`, `/dashboard`. Before deploying, set
-  `window.FORELI_API_BASE` in `assets/js/config.js` to the deployed backend URL.
-- **Backend → separate host:** the FastAPI app uses a local SQLite file and a
-  long-running server, so **it cannot run as standard Vercel serverless functions
-  with persistent data**. Host it where persistent disk exists (Render, Railway,
-  Fly.io, or a VPS), set `FORELI_CORS_ORIGINS` to the Vercel URL and
-  `FORELI_COOKIE_SECURE=1` (HTTPS), and mount a volume for `backend/foreli.db`.
-- **Checklist:**
-  1. Set `FORELI_CORS_ORIGINS` and `FORELI_COOKIE_SECURE=1` on the backend host.
-  2. Mount persistent storage for the SQLite DB (or migrate to Postgres).
-  3. (Optional) Set `FORELI_SMTP_HOST`/`FORELI_SMTP_PORT`/`FORELI_SMTP_USER`/
-     `FORELI_SMTP_PASS`/`FORELI_SMTP_FROM` for password-reset email delivery.
-     Without these, reset links are logged server-side only.
-  4. Set `window.FORELI_API_BASE` in `assets/js/config.js`.
-  5. Deploy the frontend to Vercel and the backend to the persistent host.
-  6. Verify `/api/health`, register, login, and a protected request.
+1. Connect a dedicated PostgreSQL database to the project before deploying.
+   Foreli reads `FORELI_DATABASE_URL`, `DATABASE_URL`, then `POSTGRES_URL`
+   in order of precedence. Keep the connection string server-side. Use a
+   separate database or branch for previews and a pooled URL with TLS.
+2. Redeploy after changing environment variables. On startup the database
+   role needs permission to create the `foreli` schema and its tables.
+3. Check that `/api/health` reports `storage=postgres` and `database=connected`.
+   Register, add a task, log out, and verify it survives a new sign-in.
+
+Vercel cannot share SQLite files between workers. Without a database the
+homepage remains available, but account requests return HTTP 503. Previous
+temporary demo accounts are not transferred. Password reset on Vercel
+remains unavailable. Local development still uses SQLite by default.
 
 ## One-container deploy (Render / Railway / Fly.io)
 
