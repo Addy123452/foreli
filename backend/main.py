@@ -77,6 +77,7 @@ def health():
     return {
         "status": "ok" if db_ok else "degraded",
         "service": "foreli",
+        "temporary_storage": os.getenv("VERCEL") == "1",
         "version": app.version,
         "database": "connected" if db_ok else "error",
         "time": datetime.now().isoformat(timespec="seconds"),

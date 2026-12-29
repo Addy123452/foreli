@@ -1,7 +1,8 @@
 {
-  "rewrites": [
-    { "source": "/dashboard", "destination": "/dashboard.html" },
-    { "source": "/login", "destination": "/login.html" },
-    { "source": "/register", "destination": "/register.html" }
-  ]
+  "framework": "fastapi",
+  "functions": {
+    "main.py": {
+      "includeFiles": "{*.html,assets/**}"
+    }
+  }
 }

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from .. import schemas
 from ..auth import (
     COOKIE_NAME,
+    RESET_MINUTES,
     SESSION_DAYS,
     consume_reset_token,
     create_reset_token,
@@ -150,6 +151,8 @@ def forgot(payload: schemas.ForgotIn, request: Request, db=Depends(get_db, scope
         "ok": True,
         "message": "If an account exists for that email, a reset link has been generated.",
     }
+    if os.getenv("VERCEL") == "1":
+        raise HTTPException(status_code=503, detail="Password reset is unavailable for temporary demo accounts.")
     if row is not None:
         token = create_reset_token(db, row["id"])
         base = str(request.base_url).rstrip("/")

@@ -19,6 +19,13 @@
     }
   }
 
+  if (!API_BASE && window.location.hostname.endsWith('.vercel.app')) {
+    var warning = document.createElement('div');
+    warning.className = 'auth-notice';
+    warning.textContent = 'Temporary demo. Use test details and a unique test password. Accounts and tasks can disappear between visits or requests.';
+    form.parentNode.insertBefore(warning, form);
+  }
+
   var mode = form.getAttribute('data-auth-mode'); // 'login' | 'register'
   var errorBox = document.getElementById('authError');
   var submitBtn = form.querySelector('button[type="submit"]');
