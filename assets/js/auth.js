@@ -19,19 +19,26 @@
     }
   }
 
-  if (!API_BASE && window.location.hostname.endsWith('.vercel.app')) {
-    var warning = document.createElement('div');
-    warning.className = 'auth-notice';
-    warning.textContent = 'Temporary demo. Use test details and a unique test password. Accounts and tasks can disappear between visits or requests.';
-    form.parentNode.insertBefore(warning, form);
-  }
-
   var mode = form.getAttribute('data-auth-mode'); // 'login' | 'register'
   var errorBox = document.getElementById('authError');
   var submitBtn = form.querySelector('button[type="submit"]');
   var emailInput = form.querySelector('input[name="email"]');
   var passwordInput = form.querySelector('input[name="password"]');
   var confirmInput = form.querySelector('input[name="confirm"]');
+
+  if (!API_BASE && window.location.hostname.endsWith('.vercel.app')) {
+    submitBtn.disabled = true;
+    fetch('/api/health', { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (health) {
+        if (health.database === 'connected' && health.storage === 'postgres') {
+          submitBtn.disabled = false;
+        } else {
+          showError('Shared database unavailable. Please try again later.');
+        }
+      })
+      .catch(function () { showError('Could not reach Foreli. Reload to retry.'); });
+  }
 
   function showError(message) {
     errorBox.textContent = message;

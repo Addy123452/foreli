@@ -229,7 +229,9 @@ def refresh_predictions(db, user_id, *, now=None):
     """Reconcile one user's alerts, preserving ratings and the original issue time."""
     if user_id is None:
         raise ValueError("A user is required to refresh predictions")
-    if not db.in_transaction:
+    if hasattr(db, "lock_predictions"):
+        db.lock_predictions(user_id)
+    elif not db.in_transaction:
         # Concurrent dashboard loads must not both insert the same new alert.
         db.execute("BEGIN IMMEDIATE")
     now = now or datetime.now()

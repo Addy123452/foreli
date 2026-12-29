@@ -30,8 +30,8 @@ ASSETS = ROOT / "assets"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    db.init_db()
-    logger.info("Foreli database initialized at %s", db.DB_PATH)
+    if not db.needs_database():
+        db.init_db()
     yield
 
 
@@ -70,14 +70,16 @@ def health():
     db_ok = True
     try:
         conn = db.connect()
-        conn.execute("SELECT 1").fetchone()
-        conn.close()
+        try:
+            conn.execute("SELECT id FROM users LIMIT 1").fetchone()
+        finally:
+            conn.close()
     except Exception:
         db_ok = False
     return {
         "status": "ok" if db_ok else "degraded",
         "service": "foreli",
-        "temporary_storage": os.getenv("VERCEL") == "1",
+        "storage": "unconfigured" if db.needs_database() else ("postgres" if db.postgres_url() else "sqlite"),
         "version": app.version,
         "database": "connected" if db_ok else "error",
         "time": datetime.now().isoformat(timespec="seconds"),

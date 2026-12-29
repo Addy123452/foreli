@@ -43,16 +43,16 @@ def _set_session_cookie(response: Response, token: str) -> None:
 
 @router.post("/register")
 def register(payload: schemas.Credentials, response: Response, db=Depends(get_db, scope="function")):
-    existing = db.execute("SELECT id FROM users WHERE email = ?", (payload.email,)).fetchone()
-    if existing is not None:
-        raise HTTPException(status_code=409, detail="An account with this email already exists.")
     cur = db.execute(
-        "INSERT INTO users (email, password_hash, created_at) VALUES (?, ?, ?)",
+        "INSERT INTO users (email, password_hash, created_at) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING RETURNING id",
         (payload.email, hash_password(payload.password), now_iso()),
     )
-    token = create_session(db, cur.lastrowid)
+    created = cur.fetchone()
+    if created is None:
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    token = create_session(db, created["id"])
     _set_session_cookie(response, token)
-    return {"id": cur.lastrowid, "email": payload.email}
+    return {"id": created["id"], "email": payload.email}
 
 
 @router.post("/profile", response_model=schemas.ProfileOut)
@@ -83,7 +83,7 @@ def save_profile(payload: schemas.ProfileIn, user=Depends(get_current_user), db=
             """INSERT INTO user_profiles
                (user_id, city, commute_mode, commute_minutes, work_type,
                 exercise_days, sleep_hours, stress_level, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
             (
                 user["id"], payload.city, payload.commute_mode,
                 payload.commute_minutes, payload.work_type,
@@ -91,9 +91,7 @@ def save_profile(payload: schemas.ProfileIn, user=Depends(get_current_user), db=
                 payload.stress_level, now,
             ),
         )
-        row = db.execute(
-            "SELECT * FROM user_profiles WHERE id = ?", (cur.lastrowid,)
-        ).fetchone()
+        row = cur.fetchone()
     return dict(row)
 
 
@@ -152,7 +150,7 @@ def forgot(payload: schemas.ForgotIn, request: Request, db=Depends(get_db, scope
         "message": "If an account exists for that email, a reset link has been generated.",
     }
     if os.getenv("VERCEL") == "1":
-        raise HTTPException(status_code=503, detail="Password reset is unavailable for temporary demo accounts.")
+        raise HTTPException(status_code=503, detail="Password reset is unavailable on this deployment.")
     if row is not None:
         token = create_reset_token(db, row["id"])
         base = str(request.base_url).rstrip("/")

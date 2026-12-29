@@ -1,9 +1,4 @@
-"""SQLite persistence for Foreli.
-
-A small, explicit migration system based on ``PRAGMA user_version`` keeps the
-schema easy to evolve without an external migration framework. The database
-file lives next to this module at ``backend/foreli.db``.
-"""
+"""Shared PostgreSQL storage on Vercel, local SQLite for development."""
 import os
 import sqlite3
 from pathlib import Path
@@ -117,7 +112,20 @@ MIGRATIONS = [
 ]
 
 
-def connect() -> sqlite3.Connection:
+def postgres_url():
+    return os.getenv("FORELI_DATABASE_URL") or os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
+
+
+def needs_database():
+    return os.getenv("VERCEL") == "1" and not postgres_url()
+
+
+def connect():
+    if needs_database():
+        raise RuntimeError("Shared database is not configured")
+    if postgres_url():
+        from . import postgres
+        return postgres.connect(postgres_url())
     # check_same_thread=False: FastAPI may enter this sync-generator dependency
     # and run the endpoint/exit on different threadpool threads. Each request
     # gets its own connection, so cross-thread use is sequential, not concurrent.
@@ -132,7 +140,10 @@ def connect() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    """Apply any pending migrations and set WAL journaling."""
+    """Apply pending schema migrations for the selected database."""
+    if postgres_url():
+        from . import postgres
+        return postgres.initialize(postgres_url(), MIGRATIONS)
     conn = connect()
     try:
         conn.execute("PRAGMA journal_mode = WAL")
@@ -148,6 +159,9 @@ def init_db() -> None:
 
 def get_db():
     """FastAPI dependency yielding a connection with commit/rollback handling."""
+    if needs_database():
+        from fastapi import HTTPException
+        raise HTTPException(503, "Shared database not connected. Sign-in is temporarily unavailable.")
     conn = connect()
     try:
         yield conn

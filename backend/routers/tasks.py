@@ -72,7 +72,7 @@ def create_task(payload: schemas.TaskCreate, user=Depends(get_current_user), db=
         """INSERT INTO tasks
            (title, description, status, priority, due_at, scheduled_at,
             estimated_minutes, tags, created_at, updated_at, completed_at, user_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
         (
             payload.title,
             payload.description,
@@ -88,7 +88,7 @@ def create_task(payload: schemas.TaskCreate, user=Depends(get_current_user), db=
             user["id"],
         ),
     )
-    row = db.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
+    row = cur.fetchone()
     return _from_row(row)
 
 
