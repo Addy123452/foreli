@@ -11,10 +11,6 @@ from datetime import datetime, timedelta, timezone
 API_BASE = "https://api.openweathermap.org/data/2.5/forecast"
 
 
-class WeatherNotConfigured(Exception):
-    """No OpenWeatherMap API key configured."""
-
-
 class WeatherError(Exception):
     """Weather service error."""
 

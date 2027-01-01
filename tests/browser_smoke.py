@@ -42,6 +42,28 @@ def run(page, attempt):
     profile = page.request.get(URL + "/api/auth/profile").json()
     assert profile["sleep_hours"] == 7.5 and profile["commute_minutes"] == 50
 
+    if attempt == 0:
+        # Verify rendering without depending on weather service uptime.
+        days = [{"date": f"2027-01-0{i}", "description": "Thunderstorms", "icon": "11d",
+                 "temp_min": 12, "temp_max": 22, "pop": 80} for i in range(2, 7)]
+        weather = {**days[0], "city": "Noida", "country": "IN", "source": "Open-Meteo",
+                   "outlook": days, "units": "metric"}
+        endpoint = "**/api/accident-risk/"
+        page.route(endpoint, lambda route: route.fulfill(json={"weather": weather,
+                   "score": 45, "level": "medium", "factors": ["Thunderstorms"]}))
+        page.click("#retryWeather")
+        expect(page.locator(".outlook-day")).to_have_count(5)
+        expect(page.locator("#weatherCity")).to_contain_text("Noida")
+        expect(page.locator("#weatherTemp")).to_have_text("22°C")
+        expect(page.locator("#accidentScore")).to_have_text("45")
+        page.set_viewport_size({"width": 375, "height": 810})
+        assert page.locator("#weatherCard").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        page.set_viewport_size({"width": 1280, "height": 720})
+        page.unroute(endpoint)
+        page.click("#retryWeather")
+        expect(page.locator(".outlook-day")).to_have_count(0)
+        expect(page.locator("#accidentScore")).to_have_text("25")
+
     start = (datetime.now() + timedelta(days=1)).replace(hour=9, minute=0)
     for name in ("Review", "Practice"):
         page.click("#newTaskBtn")

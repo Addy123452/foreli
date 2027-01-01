@@ -21,7 +21,7 @@
   var subEl = document.getElementById('quizSub');
 
   var questions = [
-    { key: 'city', type: 'text', title: 'Which city are you in?', sub: "We’ll show tomorrow’s weather for your city." },
+    { key: 'city', type: 'text', title: 'Which city are you in?', sub: "Optional. We share this city with the weather provider. You can include a country code, like Noida, IN." },
     { key: 'commute_mode', type: 'choice', title: 'How do you usually commute?', sub: null },
     { key: 'commute_minutes', type: 'number', title: 'How long is your one-way commute?', sub: 'Skip if you don’t commute.' },
     { key: 'work_type', type: 'choice', title: 'What’s your work style?', sub: null },

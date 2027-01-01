@@ -12,12 +12,12 @@ prediction engine.
   The optional quiz stores city, commute mode and time, work type, sleep and stress.
   Travel estimates use commute details, work type and the available weather forecast.
 - `dashboard.html` — interactive dashboard: Overview + Tasks + Predictions,
-  plus **tomorrow's weather** and a **travel risk indicator**.
+  plus a **five-day forecast** and a **travel risk indicator**.
 - `backend/engine.py` — rule-based + statistical prediction engine.
 - `backend/auth.py` — PBKDF2 password hashing + database-backed sessions +
-  optional SMTP email for password reset.
-- `backend/weather.py` — OpenWeatherMap forecast (requires
-  `FORELI_WEATHER_API_KEY`; gracefully degraded if unset).
+  one-use account recovery codes and optional email reset links.
+- `backend/weather.py` — Open-Meteo by default, or OpenWeather with
+  `FORELI_WEATHER_API_KEY` configured.
 - `backend/accident_risk.py` — transparent heuristic travel-risk indicator
   (profile + weather based; not professional advice).
 - `backend/` — FastAPI app with PostgreSQL or SQLite persistence (no in-memory demo data).
@@ -38,7 +38,16 @@ signed-in user. Accounts do not see each other's data.
 | Slowdown | Completions in the past seven days compared with the prior week. With four weeks of observed history the reference is the median of the three prior weeks. |
 
 Use **Scheduled start** and **Estimated time** on a task to describe a booking.
-Weather uses the city's UTC offset from OpenWeatherMap. The travel card shares
+For overlapping bookings, **Predictions** may suggest a later free slot on
+the same day. Review the start time and save to move the task.
+
+The optional city field is shared with the selected weather provider. To
+disambiguate cities, add a country code such as `Noida, IN`. Forecasts follow
+the city's local date and are cached for up to ten minutes per worker.
+The default [Open-Meteo](https://open-meteo.com/) endpoint is for
+[non-commercial use](https://open-meteo.com/en/pricing). Configure an
+appropriate provider for commercial use. Set `FORELI_WEATHER_ENABLED=0` to
+disable requests. The travel card shares
 that forecast, identifies profile-only estimates, and withholds a score when
 commuting details are missing or the user has no regular commute. This rule
 score is a planning aid only. It cannot estimate accident probabilities.
@@ -63,9 +72,18 @@ The adaptive estimate can perform worse on individual histories.
 
 Replay uses the current saved deadlines and completions. Edits, deletions or
 missing history can change results. These are retrospective measurements.
-Real deployment performance requires observed outcomes.
+**Live deadline results** tracks forecasts made before completion. Once three
+completed tasks have usable deadlines, adding or editing a task with a
+future deadline can record a forecast. Changing a pending deadline replaces
+that forecast. Removing a deadline or cancelling the task drops the pending
+forecast. The first scored completion stays fixed if the task is reopened
+or rescheduled. Deleting a task removes its record. After 20 scored tasks,
+the dashboard shows accuracy and Brier scores for the saved predictions and
+compares their probability error with the historical late rate.
 
 ## Live preview
+
+- **Full app** at <https://foreli-wine.vercel.app/>
 
 - **Static site (GitHub Pages):** <https://addy123452.github.io/foreli/>
   The landing page and UI are live. The interactive app (register / login /
@@ -121,8 +139,11 @@ SQLite database file: `backend/foreli.db` (auto-created on first start).
 Schema is managed by an explicit migration list in `backend/db.py` using
 `PRAGMA user_version`.
 
-Timestamps are stored as naive local ISO 8601 strings (server and browser share
-the same machine). A later milestone will migrate to UTC + timezone.
+Scheduled starts and deadlines use local wall times. The dashboard sends
+`X-Foreli-Timezone` (an IANA name such as `Asia/Kolkata`) so the API can
+compare them with server-recorded events. Missing or invalid zones fall back
+to server time. New live forecasts keep the original deadline cutoff even
+when the browser later changes time zones.
 
 **Per-user scoping:** Task, prediction and profile queries use the signed-in account.
 Rows from before the user scoping migrations may have no owner. Those rows
@@ -170,12 +191,21 @@ Chrome. Run `python tests/browser_smoke.py` from the project root.
 | GET | `/api/weather/forecast?city={city}` | Tomorrow's forecast (requires session) |
 | GET | `/api/accident-risk/` | Travel risk indicator (requires session) |
 
-**Password reset:** `POST /api/auth/forgot` generates a single-use, 30-minute
-token (stored hashed) and `POST /api/auth/reset` sets a new password and signs
-out all existing sessions. When SMTP env vars (`FORELI_SMTP_HOST`, etc.) are
-set, the reset link is sent by email. Otherwise the link is written to the
-server log and shown locally at `/forgot.html`. Email verification
-is not implemented.
+### Recovering an account
+
+While signed in, open **Account recovery**, confirm the current password and
+save the one-time code in a password manager. Creating a code replaces the
+previous one. Use **Forgot password** to redeem a saved code. A reset signs
+out all sessions and invalidates existing codes and links. Sign in again to
+create a new code. Without an earlier code or working email delivery, a
+locked-out account cannot use self-service recovery.
+
+`POST /api/auth/recovery-code` issues a code. `GET /api/auth/recovery-options`
+indicates whether email is configured. When enabled, `POST /api/auth/forgot`
+requests a 30-minute single-use reset link. Set SMTP credentials, sender
+and an HTTPS frontend origin (`FORELI_PUBLIC_ORIGIN` or the default
+`VERCEL_PROJECT_PRODUCTION_URL`). `POST /api/auth/reset` accepts either
+method. Only hashes of recovery secrets are stored.
 
 ## Environment variables
 
@@ -201,8 +231,7 @@ serves both the frontend and the API. Leave `window.FORELI_API_BASE` empty.
 
 Vercel cannot share SQLite files between workers. Without a database the
 homepage remains available, but account requests return HTTP 503. Previous
-temporary demo accounts are not transferred. Password reset on Vercel
-remains unavailable. Local development still uses SQLite by default.
+temporary demo accounts are not transferred. Local development uses SQLite by default.
 
 ## One-container deploy (Render / Railway / Fly.io)
 
@@ -219,4 +248,4 @@ URL (no separate frontend host needed).
   separately (e.g. GitHub Pages), also set `FORELI_CORS_ORIGINS` to that origin
   and point `assets/js/config.js` at this backend URL. For password-reset email,
   set `FORELI_SMTP_HOST`, `FORELI_SMTP_PORT`, `FORELI_SMTP_USER`,
-  `FORELI_SMTP_PASS`, and `FORELI_SMTP_FROM`.
+  `FORELI_SMTP_PASS`, `FORELI_SMTP_FROM` and `FORELI_PUBLIC_ORIGIN`.

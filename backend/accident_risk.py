@@ -10,7 +10,7 @@ medium / high) and are never presented as absolute probabilities of an accident.
 """
 from typing import Optional
 
-from .weather import fetch_forecast, WeatherNotConfigured, WeatherError
+from .weather import fetch_forecast, weather_status, WeatherError
 
 
 def compute_accident_risk(profile: dict, city: Optional[str] = None) -> dict:
@@ -20,7 +20,9 @@ def compute_accident_risk(profile: dict, city: Optional[str] = None) -> dict:
     work = profile.get("work_type")
     weather = None
     weather_note = "Set your city to see the forecast."
-    if city:
+    if not weather_status()["configured"]:
+        weather_note = "Weather is disabled."
+    elif city:
         weather_note = "No forecast found. Try a city and country code, such as Noida, IN."
         try:
             forecast = fetch_forecast(city)
@@ -33,7 +35,7 @@ def compute_accident_risk(profile: dict, city: Optional[str] = None) -> dict:
                     **forecast["tomorrow"], "city": forecast.get("city", city),
                     "country": forecast.get("country"), "units": forecast.get("units", "metric"),
                 }
-        except (WeatherNotConfigured, WeatherError):
+        except WeatherError:
             weather_note = "Forecast temporarily unavailable. Try again later."
 
     weights = {"walk": 15, "bike": 15, "drive": 10, "transit": 5}

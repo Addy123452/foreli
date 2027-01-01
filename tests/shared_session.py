@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from time import sleep
 from uuid import uuid4
@@ -40,4 +41,14 @@ if __name__ == "__main__":
         assert httpx.get(b + "/auth/me", cookies=saved).status_code == 401
         client.post(b + "/auth/login", json=details).raise_for_status()
         assert client.get(a + "/tasks?q=SHARED").json()[0]["title"] == "Shared task"
-        print("Cross-process registration, logout, login and tasks passed")
+        code = client.post(a + "/auth/recovery-code", json={"password": details["password"]}).raise_for_status().json()["code"]
+        reset = {"token": code, "password": "replacement-test-only"}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda host: httpx.post(host + "/auth/reset", json=reset).status_code, [a, b]))
+        assert sorted(results) == [200, 400], results
+        assert client.get(a + "/auth/me").status_code == 401
+        assert client.post(b + "/auth/login", json=details).status_code == 401
+        details["password"] = reset["password"]
+        client.post(a + "/auth/login", json=details).raise_for_status()
+        assert client.get(b + "/tasks").json()[0]["title"] == "Shared task"
+        print("Cross-process sessions, tasks and simultaneous recovery passed")
