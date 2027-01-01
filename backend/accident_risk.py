@@ -19,23 +19,29 @@ def compute_accident_risk(profile: dict, city: Optional[str] = None) -> dict:
     minutes = profile.get("commute_minutes")
     work = profile.get("work_type")
     weather = None
+    weather_note = "Set your city to see the forecast."
     if city:
+        weather_note = "No forecast found. Try a city and country code, such as Noida, IN."
         try:
             forecast = fetch_forecast(city)
             if forecast and forecast.get("tomorrow"):
+                weather_note = None
                 weather = {
+                    "source": forecast.get("source"),
+                    "outlook": [day for day in forecast.get("daily", [])
+                                if day["date"] >= forecast["tomorrow"]["date"]][:5],
                     **forecast["tomorrow"], "city": forecast.get("city", city),
                     "country": forecast.get("country"), "units": forecast.get("units", "metric"),
                 }
         except (WeatherNotConfigured, WeatherError):
-            pass
+            weather_note = "Forecast temporarily unavailable. Try again later."
 
     weights = {"walk": 15, "bike": 15, "drive": 10, "transit": 5}
     if mode not in weights:
         skipped = mode == "none"
         return {
             "level": "not applicable" if skipped else "insufficient data",
-            "score": None, "weather": weather,
+            "score": None, "weather": weather, "weather_note": weather_note,
             "factors": ["No regular commute" if skipped else "Commute mode is missing"],
             "note": "Update your commute details to get a relative travel indicator.",
         }
@@ -63,6 +69,6 @@ def compute_accident_risk(profile: dict, city: Optional[str] = None) -> dict:
 
     return {
         "level": "high" if score >= 50 else "medium" if score >= 25 else "low",
-        "score": score, "factors": factors, "weather": weather,
+        "score": score, "factors": factors, "weather": weather, "weather_note": weather_note,
         "note": "Relative planning indicator only. This score is not an accident probability or safety advice.",
     }

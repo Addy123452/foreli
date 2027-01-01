@@ -37,7 +37,8 @@ def run(page, attempt):
     page.click("#quizNext")
     page.wait_for_url("**/dashboard.html")
     expect(page.locator("#accidentScore")).to_have_text("25")
-    expect(page.locator("#weatherCard")).to_be_hidden()
+    expect(page.locator("#weatherNote")).to_be_visible()
+    assert page.locator("#weatherSource").inner_text() == ""
     profile = page.request.get(URL + "/api/auth/profile").json()
     assert profile["sleep_hours"] == 7.5 and profile["commute_minutes"] == 50
 
@@ -55,8 +56,41 @@ def run(page, attempt):
     expect(page.locator("#predictionAnalytics")).to_contain_text("Deadline replay")
     page.click('[data-feedback="accurate"]')
     expect(page.locator("#predictionAnalytics")).to_contain_text("1/1 rated accurate")
+    expect(page.locator("#liveDeadlines")).to_contain_text("20 scored tasks")
+    page.click(".slot-action")
+    assert page.input_value("#taskStart") == start.replace(hour=10).strftime("%Y-%m-%dT%H:%M")
+    before = page.request.get(URL + "/api/tasks").json()
+    assert len({task["scheduled_at"] for task in before}) == 1
+    page.click("#saveTaskBtn")
+    expect(page.locator("#taskModal")).to_be_hidden()
+    expect(page.locator("#predictionsList")).not_to_contain_text("Schedule conflict")
+    assert len({t["scheduled_at"] for t in page.request.get(URL + "/api/tasks").json()}) == 2
+
+    page.click("#recoveryBtn")
+    page.fill("#recoveryPassword", "test-password-only")
+    page.click("#recoveryForm button")
+    expect(page.locator("#recoveryCode")).to_be_visible()
+    code = page.locator("#recoveryCode").inner_text()
+    assert code.startswith("FL-")
+    page.click("#savedCode")
+    expect(page.locator("#recoveryCode")).to_have_text("")
+    page.click("#logoutBtn")
+    page.wait_for_url("**/index.html")
+    page.goto(URL + "/forgot.html")
+    page.click(".recovery-start")
+    page.fill("#reset-token", code)
+    page.fill("#reset-password", "new-fixture-password")
+    page.fill("#reset-confirm", "new-fixture-password")
+    page.click("form button[type=submit]")
+    page.wait_for_url("**/login.html")
+    page.fill("#login-email", f"browser{attempt}@example.test")
+    page.fill("#login-password", "new-fixture-password")
+    page.click("form button[type=submit]")
+    page.wait_for_url("**/dashboard.html")
+    expect(page.locator("#userEmail")).to_contain_text(f"browser{attempt}@example.test")
+    assert len(page.request.get(URL + "/api/tasks").json()) == 2
     assert not errors, errors
-    print("Browser check passed: signup, saved inputs, two tasks, conflict, feedback.")
+    print("Browser check passed: signup, saved inputs, two tasks, conflict, feedback, rescheduling, recovery and login.")
 
 
 if __name__ == "__main__":
@@ -65,7 +99,7 @@ if __name__ == "__main__":
         raise RuntimeError("Use only a disposable local PostgreSQL test database")
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, DATABASE_URL="", POSTGRES_URL="", VERCEL="0", FORELI_DB_PATH=str(Path(tmp) / "browser.db"),
-                   FORELI_WEATHER_API_KEY="", FORELI_COOKIE_SECURE="0")
+                   FORELI_WEATHER_ENABLED="0", FORELI_SMTP_HOST="", FORELI_WEATHER_API_KEY="", FORELI_COOKIE_SECURE="0")
         server = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.main:app",
                                    "--host", "127.0.0.1", "--port", "8189"], cwd=ROOT, env=env)
         try:
@@ -80,7 +114,9 @@ if __name__ == "__main__":
             else:
                 raise RuntimeError("Test server did not start")
             with sync_playwright() as driver:
-                browser = driver.chromium.launch(channel="chrome", headless=True)
+                binary = os.getenv("FORELI_TEST_CHROMIUM")
+                browser = driver.chromium.launch(channel=None if binary else "chrome",
+                                                 executable_path=binary, headless=True)
                 for attempt in range(3):
                     page = browser.new_page()
                     run(page, attempt)

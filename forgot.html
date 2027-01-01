@@ -13,9 +13,12 @@
   <main class="auth-card">
     <a class="auth-brand" href="index.html">foreli<span>.</span></a>
     <h1 class="auth-title">Forgot password?</h1>
-    <p class="auth-sub">Enter your account email and a reset link will be generated.</p>
+    <p class="auth-sub">Enter the one-time code you saved in Account recovery on your dashboard.</p>
 
-    <form data-auth-mode="forgot" novalidate>
+    <a class="btn btn-primary recovery-start" href="reset.html">Use a recovery code</a>
+    <p class="auth-switch" id="recoveryHint">Still signed in on another device? Open Account recovery there to create a code with your current password.</p>
+    <form data-auth-mode="forgot" novalidate hidden>
+      <p class="auth-sub">Or request an email link</p>
       <div class="auth-error" id="authError" role="alert" hidden></div>
       <div class="auth-result" id="authResult" hidden></div>
 

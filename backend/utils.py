@@ -1,9 +1,5 @@
-"""Shared datetime helpers for the Foreli backend.
-
-Convention for this local milestone: timestamps are stored as *naive local*
-ISO 8601 strings (e.g. ``2026-10-16T14:00:00``). The server and the browser
-run on the same machine, so "today" is consistent between them. A later
-hardening milestone should migrate to UTC storage with an explicit timezone.
+"""Server timestamps use server-local ISO. Dashboard due and scheduled times
+are wall times. The clocks module handles conversions at the planning boundary.
 """
 from datetime import datetime
 

@@ -1,4 +1,4 @@
-/* Foreli dashboard — connects to the local backend API (FastAPI + SQLite). */
+/* Foreli dashboard — connects to the Foreli API. */
 (function () {
   'use strict';
 
@@ -6,6 +6,7 @@
   var API_BASE = window.FORELI_API_BASE ||
     (window.location.protocol === 'file:' ? 'http://127.0.0.1:8000' : '');
 
+  var browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   var PRIORITY_ORDER = { urgent: 0, high: 1, medium: 2, low: 3 };
   var STATUS_LABEL = { todo: 'todo', in_progress: 'in progress', done: 'done', cancelled: 'cancelled' };
   var STATUS_BADGE = { todo: 'todo', in_progress: 'progress', done: 'done', cancelled: 'cancelled' };
@@ -138,6 +139,7 @@
   function api(path, options) {
     options = options || {};
     options.headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
+    if (browserZone) options.headers['X-Foreli-Timezone'] = browserZone;
     options.credentials = options.credentials || 'include';
     return fetch(API_BASE + path, options).then(function (res) {
       if (res.status === 204) return null;
@@ -199,6 +201,7 @@
   function checkHealth() {
     api('/api/health')
       .then(function (h) {
+        if (h.database !== 'connected') throw new Error('Database unavailable');
         el.apiStatus.className = 'api-status ok';
         el.apiStatusText.textContent = 'API connected';
       })
@@ -223,29 +226,54 @@
   // --- Weather & accident risk ---
 
   function loadWeatherAndRisk() {
-    // Use the same city, date and forecast snapshot as the travel indicator.
+    var refreshButton = $('#retryWeather');
+    refreshButton.disabled = true;
+    refreshButton.textContent = 'Updating…';
     api('/api/accident-risk/')
       .then(function (r) {
-        renderWeather(r.weather);
+        renderWeather(r.weather, r.weather_note);
         renderAccidentRisk(r);
       })
       .catch(function () {
-        if (el.weatherCard) el.weatherCard.hidden = true;
+        renderWeather(null, 'Weather and commute data could not load. Try refreshing.');
         if (el.accidentCard) el.accidentCard.hidden = true;
+      }).finally(function () {
+        refreshButton.disabled = false;
+        refreshButton.textContent = 'Refresh weather';
       });
   }
 
-  function renderWeather(t) {
+  function renderWeather(t, note) {
     var card = el.weatherCard;
     if (!card) return;
-    card.hidden = !t;
+    card.hidden = false;
+    card.querySelector('.weather-display').hidden = !t;
+    $('#weatherNote').hidden = !!t;
+    $('#weatherNote').textContent = note || '';
+    el.weatherCity.textContent = '';
+    $('#weatherSource').replaceChildren();
+    $('#weatherOutlook').replaceChildren();
     if (!t) return;
+    var source = document.createElement('a');
+    source.href = t.source === 'Open-Meteo' ? 'https://open-meteo.com/' : 'https://openweathermap.org/';
+    source.textContent = 'Weather data by ' + t.source;
+    source.target = '_blank';
+    source.rel = 'noopener noreferrer';
+    $('#weatherSource').append(source);
+    var unit = t.units === 'imperial' ? '°F' : '°C';
+    $('#weatherOutlook').innerHTML = (t.outlook || []).map(function (day) {
+      var label = new Date(day.date + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
+      return '<article class="outlook-day"><strong>' + esc(label) + '</strong>' +
+        '<span class="outlook-icon" aria-hidden="true">' + weatherIconEmoji(day.icon) + '</span>' +
+        '<span>' + esc(day.description) + '</span><b>' + Math.round(day.temp_max) + '° / ' +
+        Math.round(day.temp_min) + '°</b><span>' + (day.pop == null ? '—' : Number(day.pop) + '% precip.') + '</span></article>';
+    }).join('');
     var icon = el.weatherIcon;
     if (icon) {
       icon.textContent = weatherIconEmoji(t.icon);
     }
     if (el.weatherCity) el.weatherCity.textContent = [t.city, t.country, t.date].filter(Boolean).join(' · ');
-    if (el.weatherTemp) el.weatherTemp.textContent = t.temp_max != null ? Math.round(t.temp_max) + '°' : '–°';
+    if (el.weatherTemp) el.weatherTemp.textContent = t.temp_max != null ? Math.round(t.temp_max) + unit : '–°';
     if (el.weatherDesc) el.weatherDesc.textContent = t.description || '–';
     if (el.weatherHigh) el.weatherHigh.textContent = t.temp_max != null ? Math.round(t.temp_max) + '°' : '–°';
     if (el.weatherLow) el.weatherLow.textContent = t.temp_min != null ? Math.round(t.temp_min) + '°' : '–°';
@@ -288,7 +316,7 @@
     if (noteEl) noteEl.textContent = r.note || '';
 
     var link = $('#editCommute');
-    if (link) link.hidden = r.score != null;
+    if (link) link.hidden = false;
   }
 
   // --- render ---
@@ -519,6 +547,44 @@
     return '<div class="pred-feedback">' + note + '<div class="fb-actions">' + btns + '</div></div>';
   }
 
+  // Propose a later gap only for explicit overlaps, never move a task silently.
+  function conflictOption(p) {
+    if (p.type !== 'conflict' || p.status !== 'active') return '';
+    var now = Date.now();
+    var slots = tasks.filter(function (task) {
+      return task.estimated_minutes && ['todo', 'in_progress'].includes(task.status) &&
+        (task.scheduled_at || task.due_at);
+    }).map(function (task) {
+      var duration = task.estimated_minutes * 60000;
+      var start = task.scheduled_at ? +parseLocal(task.scheduled_at) : +parseLocal(task.due_at) - duration;
+      return {task: task, start: start, end: start + duration, duration: duration};
+    }).sort(function (a, b) { return a.start - b.start; });
+    var pair = slots.filter(function (slot) {
+      return slot.task.scheduled_at && p.related_task_ids.includes(slot.task.id);
+    });
+    if (pair.length !== 2 || pair[1].start >= pair[0].end) return '';
+    pair.sort(function (a, b) {
+      return PRIORITY_ORDER[b.task.priority] - PRIORITY_ORDER[a.task.priority] || b.start - a.start;
+    });
+    for (var slot of pair) {
+      if (slot.task.status !== 'todo' || slot.start < now) continue;
+      var proposed = Math.ceil(slot.start / 60000) * 60000;
+      for (var other of slots) {
+        if (other === slot || other.end <= proposed) continue;
+        if (proposed + slot.duration <= other.start) break;
+        proposed = Math.ceil(other.end / 60000) * 60000;
+      }
+      var finish = proposed + slot.duration;
+      if (slot.task.due_at && finish > +parseLocal(slot.task.due_at)) continue;
+      if (new Date(finish - 1).toDateString() !== new Date(slot.start).toDateString()) continue;
+      var label = new Date(proposed).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return '<button class="slot-action" type="button" data-action="reschedule" data-id="' +
+        slot.task.id + '" data-start="' + toInputValue(new Date(proposed)) + '">Review moving ' +
+        esc(slot.task.title) + ' to ' + esc(label) + ' →</button>';
+    }
+    return '';
+  }
+
   function predictionItem(p, compact) {
     var typeLabel = TYPE_LABEL[p.type] || p.type;
     if (compact) {
@@ -542,7 +608,7 @@
       '<div class="pred-title">' + esc(p.title) + '</div>' +
       '<p class="pred-explanation">' + esc(p.explanation) + '</p>' +
       (factors ? '<div class="pred-factors">' + factors + '</div>' : '') +
-      rec +
+      rec + conflictOption(p) +
       '<div class="pred-foot">' + foot.join('') + '</div>' +
       feedbackRow(p) +
       '</li>';
@@ -569,6 +635,25 @@
       return;
     }
     el.riskList.innerHTML = top.map(function (p) { return predictionItem(p, true); }).join('');
+  }
+
+  function liveDeadlines(a) {
+    var live = a.live_deadlines;
+    if (!live) return '';
+    var history = a.deadline_replay.completed;
+    var detail = history < 3
+      ? 'Finish ' + (3 - history) + ' more tasks with a due date to start tracking new deadlines.'
+      : 'New tasks with future deadlines get an estimate based on your history. The first completion determines the result.';
+    if (live.accuracy != null) {
+      detail = Math.round(100 * live.accuracy) + '% correctly classified as late or on time. Brier score ' +
+        live.brier + ' vs ' + live.baseline_brier + ' for your historical rate. Lower is better.';
+    }
+    return '<section id="liveDeadlines"><div><strong>Live deadline results</strong>' +
+      '<span>' + live.pending + ' pending · ' + live.evaluated + ' scored</span></div>' +
+      (live.accuracy == null ? '<progress aria-label="Outcomes needed to report accuracy" value="' +
+        live.evaluated + '" max="' + live.minimum_evaluation + '"></progress>' : '') +
+      '<p>' + esc(detail) + (live.accuracy == null ? ' Accuracy appears after ' + live.minimum_evaluation +
+      ' scored tasks.' : '') + '</p></section>';
   }
 
   function renderAnalytics() {
@@ -601,7 +686,7 @@
       '<article class="stat overdue"><div class="stat-value">' + acc + '</div><div class="stat-label">rated accurate</div></article>' +
       '</div>' +
       (byType ? '<div class="pred-factors">' + byType + '</div>' : '') +
-      metric + '<p class="card-hint">Avg time to resolve: ' + avg + '. ' + esc(a.note) + '</p>' +
+      liveDeadlines(a) + metric + '<p class="card-hint">Avg time to resolve: ' + avg + '. ' + esc(a.note) + '</p>' +
       '</section>';
   }
 
@@ -859,6 +944,14 @@
         var action = btn.dataset.action;
         if (action === 'toggle' && id) toggleTask(id);
         else if (action === 'edit' && id) openEdit(id);
+        else if (action === 'reschedule' && id) {
+          openEdit(id);
+          if (editingId === id) {
+            el.taskStart.value = btn.dataset.start;
+            el.modalTitle.textContent = 'Review suggested time';
+            el.taskStart.focus();
+          }
+        }
         else if (action === 'delete' && id) deleteTask(id, btn);
         else if (action === 'feedback' && id) submitFeedback(id, btn.dataset.feedback);
         else if (action === 'retry') refresh();
@@ -874,7 +967,51 @@
     el.sortSelect.addEventListener('change', function () { state.sort = el.sortSelect.value; renderTasks(); });
   }
 
+  function bindRecovery() {
+    var dialog = $('#recoveryDialog');
+    var form = $('#recoveryForm');
+    var pass = $('#recoveryPassword');
+    var error = $('#recoveryError');
+    var submit = form.querySelector('button');
+    var code = $('#recoveryCode');
+    var result = $('#recoveryResult');
+    $('#recoveryBtn').onclick = function () {
+      closeSidebar();
+      dialog.showModal();
+      pass.focus();
+    };
+    $('#savedCode').onclick = $('#closeRecovery').onclick = function () { dialog.close(); };
+    function clearRecovery() {
+      pass.value = '';
+      code.textContent = '';
+      result.hidden = error.hidden = true;
+      form.hidden = false;
+    }
+    dialog.addEventListener('close', clearRecovery);
+    window.addEventListener('pagehide', function () { dialog.close(); clearRecovery(); });
+    form.onsubmit = function (event) {
+      event.preventDefault();
+      if (submit.disabled) return;
+      submit.disabled = true;
+      error.hidden = true;
+      api('/api/auth/recovery-code', {
+        method: 'POST', body: JSON.stringify({ password: pass.value })
+      }).then(function (data) {
+        if (!dialog.open) return;
+        form.hidden = true;
+        code.textContent = data.code;
+        result.hidden = false;
+        $('#savedCode').focus();
+      }).catch(function (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+      }).finally(function () { submit.disabled = false; pass.value = ''; });
+    };
+  }
+
   // --- init ---
+  bindRecovery();
+  $('#retryWeather').addEventListener('click', loadWeatherAndRisk);
   bindEvents();
   checkAuth();
   checkHealth();
@@ -883,5 +1020,5 @@
   window.addEventListener('resize', queueScrollFrame, { passive: true });
   queueScrollFrame();
   // Re-check health periodically.
-  setInterval(checkHealth, 15000);
+  setInterval(function () { if (!document.hidden) checkHealth(); }, 60000);
 })();

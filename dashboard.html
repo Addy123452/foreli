@@ -30,6 +30,8 @@
       </nav>
       <div class="sidebar-foot">
         <div class="user-email" id="userEmail">—</div>
+        <a class="back-link" href="quiz.html">Edit profile &amp; city</a>
+        <button type="button" class="card-link" id="recoveryBtn">Account recovery</button>
         <button class="logout-btn" id="logoutBtn" type="button">Sign out</button>
         <a class="back-link" href="index.html">← Back to site</a>
         <div class="api-status" id="apiStatus">
@@ -88,6 +90,7 @@
               <h2>Tomorrow's weather</h2>
               <span id="weatherCity" class="card-hint"></span>
             </div>
+            <p id="weatherNote" class="forecast-note" role="status" hidden></p>
             <div class="weather-display">
               <div class="weather-main">
                 <span id="weatherIcon" class="weather-icon" aria-hidden="true">◐</span>
@@ -101,6 +104,12 @@
                 <span class="weather-detail"><span class="label">Low</span> <span id="weatherLow">--°</span></span>
                 <span class="weather-detail"><span class="label">Peak precipitation chance</span> <span id="weatherPop">--%</span></span>
               </div>
+            </div>
+            <div id="weatherOutlook" class="outlook"></div>
+            <div class="forecast-foot">
+              <span id="weatherSource"></span>
+              <a class="card-link" href="quiz.html">Change city</a>
+              <button type="button" class="card-link" id="retryWeather">Refresh weather</button>
             </div>
           </section>
 
@@ -170,6 +179,25 @@
       </div>
     </main>
   </div>
+
+  <dialog id="recoveryDialog" class="auth-card" aria-labelledby="recoveryTitle">
+    <button id="closeRecovery" class="icon-btn" type="button" aria-label="Close account recovery">×</button>
+    <h2 id="recoveryTitle" class="auth-title">Account recovery</h2>
+    <form id="recoveryForm">
+      <p class="auth-sub">Save a one-time code now to reset a forgotten password later. Creating a code replaces your previous one.</p>
+      <div class="field">
+        <label for="recoveryPassword">Current password</label>
+        <input type="password" id="recoveryPassword" autocomplete="current-password" required minlength="8" maxlength="200">
+      </div>
+      <p class="auth-error" id="recoveryError" role="alert" hidden></p>
+      <button type="submit" class="btn btn-primary">Create recovery code</button>
+    </form>
+    <div id="recoveryResult" hidden>
+      <p class="auth-sub">Keep this code in a password manager. It can reset your password once and won't be shown again.</p>
+      <output id="recoveryCode" aria-label="One-time recovery code"></output>
+      <button type="button" class="btn btn-primary" id="savedCode">I've saved my code</button>
+    </div>
+  </dialog>
 
   <!-- Task create/edit modal -->
   <div class="modal" id="taskModal" hidden>

@@ -109,6 +109,23 @@ MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS idx_user_profiles_user ON user_profiles(user_id);
     """,
+    # v8: only a digest is stored. Generating a new code revokes the old one.
+    """
+    ALTER TABLE users ADD COLUMN recovery_hash TEXT;
+    CREATE UNIQUE INDEX idx_recovery_hash ON users(recovery_hash);
+    """,
+    # v9: estimates captured before completion, independently of feedback.
+    """
+    CREATE TABLE IF NOT EXISTS deadline_forecasts (
+        task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+        due_local TEXT NOT NULL,
+        due_server TEXT NOT NULL,
+        issued_at TEXT NOT NULL,
+        probability REAL NOT NULL,
+        baseline REAL NOT NULL,
+        outcome INTEGER
+    );
+    """,
 ]
 
 

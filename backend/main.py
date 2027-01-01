@@ -21,6 +21,7 @@ from . import db
 from .auth import get_current_user
 from .routers import auth, live, predictions, tasks, weather, accident
 from .utils import parse_dt
+from .clocks import resolve_zone, local_time
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("foreli")
 
@@ -87,8 +88,9 @@ def health():
 
 
 @app.get("/api/stats")
-def stats(user=Depends(get_current_user), db_conn=Depends(db.get_db, scope="function")):
-    now = datetime.now()
+def stats(request: Request, user=Depends(get_current_user), db_conn=Depends(db.get_db, scope="function")):
+    zone = resolve_zone(request.headers.get("X-Foreli-Timezone"))
+    now = local_time(datetime.now(), zone)
     today = now.date()
     next7 = now + timedelta(days=7)
 
@@ -115,7 +117,7 @@ def stats(user=Depends(get_current_user), db_conn=Depends(db.get_db, scope="func
                 due_next7 += 1
 
         if s == "done":
-            cd = parse_dt(r["completed_at"])
+            cd = local_time(parse_dt(r["completed_at"]), zone)
             if cd and cd.date() == today:
                 completed_today += 1
 

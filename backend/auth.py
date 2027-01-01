@@ -2,16 +2,16 @@
 
 * Passwords are hashed with PBKDF2-HMAC-SHA256 and a per-user random salt.
   Plaintext passwords are never stored.
-* Sessions are opaque bearer tokens persisted in SQLite and delivered to the
+* Sessions are opaque bearer tokens stored server-side and delivered to the
   browser as an HttpOnly cookie. Protected API routes are enforced server-side.
-* Password reset: when SMTP env vars are set, reset links are sent by email;
-  otherwise the link is written to the server log (dev mode).
+* Password recovery uses a single-use saved code or an emailed link.
 """
 import hashlib
 import hmac
 import os
 import secrets
 import smtplib
+import ssl
 from email.message import EmailMessage
 from datetime import datetime, timedelta
 
@@ -74,7 +74,7 @@ def send_email(to: str, subject: str, body: str) -> bool:
     try:
         with smtplib.SMTP(cfg["host"], cfg["port"], timeout=10) as server:
             if cfg["use_tls"]:
-                server.starttls()
+                server.starttls(context=ssl.create_default_context())
             if cfg["user"] and cfg["pass"]:
                 server.login(cfg["user"], cfg["pass"])
             server.send_message(msg)
@@ -99,23 +99,20 @@ def create_session(db, user_id: int) -> str:
     return token
 
 
-RESET_MINUTES = 30
-
-
-def _hash_token(token: str) -> str:
+def token_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def create_reset_token(db, user_id: int) -> str:
     """Create a single-use, expiring reset token; only its hash is stored."""
-    token = secrets.token_urlsafe(32)
+    token = "link-" + secrets.token_urlsafe(32)
     now = datetime.now()
     db.execute(
         "INSERT INTO password_resets (user_id, token_hash, expires_at, used, created_at) "
         "VALUES (?, ?, ?, 0, ?)",
         (
             user_id,
-            _hash_token(token),
+            token_digest(token),
             (now + timedelta(minutes=RESET_MINUTES)).isoformat(timespec="seconds"),
             now.isoformat(timespec="seconds"),
         ),
@@ -124,17 +121,28 @@ def create_reset_token(db, user_id: int) -> str:
 
 
 def consume_reset_token(db, token: str):
-    """Validate and consume a reset token; return user_id or None."""
+    """Lock the account first so concurrent redemptions cannot both succeed."""
+    digest = token_digest(token)
+    if token.startswith("FL-"):
+        row = db.execute(
+            "UPDATE users SET recovery_hash = NULL WHERE recovery_hash = ? RETURNING id",
+            (digest,),
+        ).fetchone()
+        return row["id"] if row else None
+
+    now = datetime.now().isoformat(timespec="seconds")
     row = db.execute(
-        "SELECT * FROM password_resets WHERE token_hash = ?", (_hash_token(token),)
+        """UPDATE users SET recovery_hash = NULL WHERE id IN
+           (SELECT user_id FROM password_resets WHERE token_hash = ? AND used = 0
+            AND expires_at > ?) RETURNING id""", (digest, now),
     ).fetchone()
-    if row is None or row["used"]:
-        return None
-    expires = parse_dt(row["expires_at"])
-    if expires is None or expires < datetime.now():
-        return None
-    db.execute("UPDATE password_resets SET used = 1 WHERE id = ?", (row["id"],))
-    return row["user_id"]
+    if row:
+        claimed = db.execute(
+            "UPDATE password_resets SET used = 1 WHERE token_hash = ? AND used = 0 RETURNING user_id",
+            (digest,),
+        ).fetchone()
+        return claimed["user_id"] if claimed else None
+    return None
 
 
 def get_current_user(request: Request, db=Depends(get_db, scope="function")):

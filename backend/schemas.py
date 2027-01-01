@@ -111,6 +111,10 @@ class ForgotIn(BaseModel):
         return value
 
 
+class RecoveryIn(BaseModel):
+    password: str = Field(min_length=8, max_length=200)
+
+
 class ResetIn(BaseModel):
     token: str = Field(min_length=10, max_length=300)
     password: str = Field(min_length=8, max_length=200)
@@ -142,6 +146,8 @@ class WeatherOut(BaseModel):
     configured: bool
     city: Optional[str] = None
     country: Optional[str] = None
+    source: Optional[str] = None
+    daily: List[dict] = Field(default_factory=list)
     tomorrow: Optional[dict] = None
     note: Optional[str] = None
 
@@ -151,4 +157,5 @@ class AccidentRiskOut(BaseModel):
     score: Optional[int] = None
     factors: List[str]
     weather: Optional[dict] = None
+    weather_note: Optional[str] = None
     note: str

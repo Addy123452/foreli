@@ -214,3 +214,16 @@ body.auth-page {
 .quiz-hint { color: var(--muted-2); font-size: 12px; margin: 0 14px 10px; line-height: 1.5; }
 .quiz-section .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .quiz-section .field { margin-bottom: 10px; }
+
+.auth-card [hidden] { display: none !important; }
+.recovery-start { display: flex; justify-content: center; text-decoration: none; }
+#recoveryHint { margin: 16px 0; line-height: 1.55; }
+#recoveryDialog { position: fixed; margin: auto; color: var(--text); max-width: calc(100% - 24px); }
+#recoveryDialog::backdrop { background: #050510bb; backdrop-filter: blur(6px); }
+#closeRecovery { float: right; }
+#recoveryCode {
+  display: block; color: #ded5ff; background: #0a0911; border: 1px solid #423364;
+  border-radius: 10px; padding: 14px; margin: 8px 0 18px; overflow-wrap: anywhere;
+  user-select: all; font: 15px/1.5 ui-monospace, monospace;
+}
+#recoveryBtn { text-align: left; align-self: flex-start; }

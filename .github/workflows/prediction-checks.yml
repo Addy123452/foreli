@@ -1,7 +1,7 @@
 name: Prediction checks
 on:
   push:
-    branches: [main, fix/shared-storage, fix/foreli-prediction-accuracy]
+    branches: [main, feature/forecast-recovery, fix/shared-storage, fix/foreli-prediction-accuracy]
   pull_request:
 
 permissions:
@@ -39,6 +39,7 @@ jobs:
           python -m backend.test_phase7_live
           node --check assets/js/dashboard.js
           node --check assets/js/quiz.js
+          node --check assets/js/reset.js
       - name: Get the reference implementation
         uses: actions/checkout@v6
         with:

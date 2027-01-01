@@ -61,7 +61,7 @@ class ApiTests(unittest.TestCase):
         }))
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(db, "DB_PATH", Path(directory) / "test.db"))
-        self.enterContext(patch.dict(os.environ, {"FORELI_WEATHER_API_KEY": "", "FORELI_COOKIE_SECURE": "0"}))
+        self.enterContext(patch.dict(os.environ, {"FORELI_WEATHER_ENABLED": "0", "FORELI_WEATHER_API_KEY": "", "FORELI_COOKIE_SECURE": "0"}))
         self.client = self.enterContext(TestClient(app))
         self.register("first")
 

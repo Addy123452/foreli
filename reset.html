@@ -13,12 +13,16 @@
   <main class="auth-card">
     <a class="auth-brand" href="index.html">foreli<span>.</span></a>
     <h1 class="auth-title">Set a new password</h1>
-    <p class="auth-sub">Choose a new password for your account.</p>
+    <p class="auth-sub">Changing your password signs you out on every device.</p>
 
     <form data-auth-mode="reset" novalidate>
       <div class="auth-error" id="authError" role="alert" hidden></div>
       <div class="auth-result" id="authResult" hidden></div>
-      <input type="hidden" name="token" id="reset-token">
+      <div class="field" id="codeField">
+        <label for="reset-token">Recovery code</label>
+        <input type="password" name="token" id="reset-token" autocomplete="off"
+               placeholder="FL-…" maxlength="300" required>
+      </div>
 
       <div class="field">
         <label for="reset-password">New password</label>

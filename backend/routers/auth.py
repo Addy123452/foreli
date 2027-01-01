@@ -1,8 +1,11 @@
 """Authentication endpoints (register / login / logout / me / password reset)."""
-import logging
 import os
+import re
+import secrets
+from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 
 from .. import schemas
 from ..auth import (
@@ -15,14 +18,13 @@ from ..auth import (
     get_current_user,
     hash_password,
     send_email,
-    smtp_config,
+    token_digest,
     verify_password,
 )
 from ..db import get_db
 from ..utils import now_iso
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-logger = logging.getLogger("foreli")
 
 
 def _cookie_secure() -> bool:
@@ -130,45 +132,65 @@ def me(user=Depends(get_current_user)):
     return user
 
 
-def _is_local_request(request: Request) -> bool:
-    client = request.client.host if request.client else ""
-    return client in ("127.0.0.1", "::1", "localhost")
+@router.post("/recovery-code")
+def recovery_code(payload: schemas.RecoveryIn, response: Response,
+                  user=Depends(get_current_user), db=Depends(get_db, scope="function")):
+    row = db.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()
+    if not row or not verify_password(payload.password, row["password_hash"]):
+        raise HTTPException(403, "Check your current password.")
+    code = "FL-" + secrets.token_urlsafe(24)
+    changed = db.execute(
+        "UPDATE users SET recovery_hash = ? WHERE id = ? AND password_hash = ?",
+        (token_digest(code), user["id"], row["password_hash"]),
+    )
+    if not changed.rowcount:
+        raise HTTPException(403, "Please sign in again.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"code": code}
+
+
+def _mail_origin():
+    origin = os.getenv("FORELI_PUBLIC_ORIGIN", "").rstrip("/")
+    if not origin and os.getenv("VERCEL_PROJECT_PRODUCTION_URL"):
+        origin = "https://" + os.environ["VERCEL_PROJECT_PRODUCTION_URL"]
+    if not (os.getenv("FORELI_SMTP_HOST") and os.getenv("FORELI_SMTP_FROM")):
+        return None
+    parts = urlsplit(origin)
+    if (parts.scheme == "https" and parts.hostname and not parts.username and
+            not parts.path and not parts.query and not parts.fragment):
+        return origin
+    return None
+
+
+@router.get("/recovery-options")
+def recovery_options():
+    return {"email": bool(_mail_origin())}
 
 
 @router.post("/forgot")
-def forgot(payload: schemas.ForgotIn, request: Request, db=Depends(get_db, scope="function")):
-    """Generate a reset link.
-
-    When SMTP is configured (FORELI_SMTP_HOST etc.), the reset link is sent by
-    email. Otherwise it is written to the server log and, for local requests,
-    returned in the response so a local user can complete the reset without an
-    email service. The response never reveals whether an account exists.
-    """
-    row = db.execute("SELECT id FROM users WHERE email = ?", (payload.email,)).fetchone()
-    result = {
-        "ok": True,
-        "message": "If an account exists for that email, a reset link has been generated.",
-    }
-    if os.getenv("VERCEL") == "1":
-        raise HTTPException(status_code=503, detail="Password reset is unavailable on this deployment.")
-    if row is not None:
+def forgot(payload: schemas.ForgotIn, background: BackgroundTasks,
+           db=Depends(get_db, scope="function")):
+    origin = _mail_origin()
+    if not origin:
+        raise HTTPException(503, "Email delivery is off. Use your saved recovery code.")
+    result = {"ok": True}
+    if not re.fullmatch(r"[a-z0-9._%+'-]+@[a-z0-9.-]+", payload.email):
+        return result
+    cutoff = (datetime.now() - timedelta(minutes=5)).isoformat(timespec="seconds")
+    row = db.execute(
+        """SELECT id FROM users WHERE email = ? AND NOT EXISTS
+           (SELECT 1 FROM password_resets WHERE user_id = users.id AND created_at > ?)""",
+        (payload.email, cutoff),
+    ).fetchone()
+    if row:
         token = create_reset_token(db, row["id"])
-        base = str(request.base_url).rstrip("/")
-        reset_url = f"{base}/reset.html?token={token}"
-        sent = send_email(
-            payload.email,
-            "Foreli — password reset",
-            f"Use this link to reset your password: {reset_url}\n"
-            f"This link is single-use and expires in {RESET_MINUTES} minutes.",
+        # Fragments stay out of access logs. Never derive this origin from Host.
+        link = f"{origin}/reset.html#token={token}"
+        background.add_task(
+            send_email, payload.email, "Reset your Foreli password",
+            f"Use this link once within {RESET_MINUTES} minutes to set a new password.\n"
+            f"{link}\nIf you did not request this change, ignore this email.",
         )
-        if sent:
-            logger.info("Password reset email sent to %s", payload.email)
-            result["message"] = "Reset link sent to your email."
-        else:
-            logger.info("Password reset link: %s", reset_url)
-            if _is_local_request(request) or os.environ.get("FORELI_DEV_RESET_TOKENS") == "1":
-                result["reset_url"] = reset_url
-                result["message"] = "Reset link generated."
     return result
 
 
@@ -177,12 +199,12 @@ def reset(payload: schemas.ResetIn, response: Response, db=Depends(get_db, scope
     """Complete a password reset with a valid single-use token."""
     user_id = consume_reset_token(db, payload.token)
     if user_id is None:
-        raise HTTPException(status_code=400, detail="Invalid or expired reset link.")
+        raise HTTPException(status_code=400, detail="Invalid, expired or already used recovery code or link.")
     db.execute(
         "UPDATE users SET password_hash = ? WHERE id = ?",
         (hash_password(payload.password), user_id),
     )
-    # Invalidate all existing sessions for this user.
+    db.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
     response.delete_cookie(COOKIE_NAME, path="/")
     return {"ok": True, "message": "Password updated. Please sign in."}

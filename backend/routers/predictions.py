@@ -3,13 +3,15 @@ import json
 from datetime import datetime
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from .. import schemas
 from ..auth import get_current_user
 from ..db import get_db
 from ..domains import UnsupportedDomain, domain_catalog, resolve_domain
 from ..engine import refresh_predictions
+from ..forecast_log import scorecard
+from ..clocks import resolve_zone, local_time, local_task
 from ..deadlines import completions, deadline_summary
 from ..utils import now_iso, parse_dt
 
@@ -37,6 +39,7 @@ def _list(db, status: str, user_id: int):
 
 @router.get("", response_model=List[schemas.Prediction])
 def list_predictions(
+    request: Request,
     status: str = Query(default="active"),
     domain: str = Query(default="personal"),
     user=Depends(get_current_user),
@@ -48,13 +51,13 @@ def list_predictions(
         resolve_domain(domain)
     except UnsupportedDomain as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    refresh_predictions(db, user_id=user["id"])
+    refresh_predictions(db, user_id=user["id"], zone=resolve_zone(request.headers.get("X-Foreli-Timezone")))
     return _list(db, status, user["id"])
 
 
 @router.post("/refresh", response_model=List[schemas.Prediction])
-def refresh(user=Depends(get_current_user), db=Depends(get_db, scope="function")):
-    refresh_predictions(db, user_id=user["id"])
+def refresh(request: Request, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
+    refresh_predictions(db, user_id=user["id"], zone=resolve_zone(request.headers.get("X-Foreli-Timezone")))
     return _list(db, "active", user["id"])
 
 
@@ -65,7 +68,7 @@ def list_domains():
 
 
 @router.get("/analytics")
-def analytics(user=Depends(get_current_user), db=Depends(get_db, scope="function")):
+def analytics(request: Request, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     """Prediction analytics computed from stored predictions (real data).
 
     No values are fabricated: with no feedback recorded, accuracy is ``None``.
@@ -112,7 +115,8 @@ def analytics(user=Depends(get_current_user), db=Depends(get_db, scope="function
         bucket["feedback_accuracy"] = (
             round(bucket["accurate"] / bucket["rated"], 3) if bucket["rated"] else None
         )
-    history = [dict(row) for row in db.execute(
+    zone = resolve_zone(request.headers.get("X-Foreli-Timezone"))
+    history = [local_task(row, zone) for row in db.execute(
         """SELECT status, completed_at, created_at, due_at FROM tasks
            WHERE user_id = ? AND status = 'done' ORDER BY id""", (user["id"],)
     )]
@@ -127,7 +131,8 @@ def analytics(user=Depends(get_current_user), db=Depends(get_db, scope="function
         "active": active,
         "resolved": resolved,
         "by_type": by_type,
-        "deadline_replay": deadline_summary(completions(history, datetime.now())),
+        "deadline_replay": deadline_summary(completions(history, local_time(datetime.now(), zone))),
+        "live_deadlines": scorecard(db, user["id"]),
         "by_risk": by_risk,
         "resolution": {"resolved": len(resolve_hours), "avg_hours": avg_hours},
         "feedback": {**feedback, "total": feedback_total, "accuracy": accuracy},

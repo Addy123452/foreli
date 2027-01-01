@@ -25,7 +25,7 @@
 
   function showError(message) { errorBox.textContent = message; errorBox.hidden = false; }
   function clearError() { errorBox.textContent = ''; errorBox.hidden = true; }
-  function showResult(html) { resultBox.innerHTML = html; resultBox.hidden = false; }
+  function showResult(message) { resultBox.textContent = message; resultBox.hidden = false; }
 
   form.querySelectorAll('[data-toggle-password]').forEach(function (toggle) {
     toggle.addEventListener('click', function () {
@@ -59,9 +59,18 @@
   }
 
   if (mode === 'reset') {
-    var hidden = document.getElementById('reset-token');
-    var queryToken = new URLSearchParams(window.location.search).get('token');
-    if (hidden && queryToken) hidden.value = queryToken;
+    var tokenInput = document.getElementById('reset-token');
+    var token = new URLSearchParams(window.location.hash.slice(1)).get('token');
+    if (token) {
+      tokenInput.value = token;
+      document.getElementById('codeField').hidden = true;
+      history.replaceState(null, '', location.pathname);
+    }
+  } else {
+    fetch(API_BASE + '/api/auth/recovery-options', { cache: 'no-store' })
+      .then(function (res) { return res.json(); })
+      .then(function (options) { form.hidden = !options.email; })
+      .catch(function () { form.hidden = true; });
   }
 
   form.addEventListener('submit', function (event) {
@@ -77,14 +86,8 @@
       submitBtn.disabled = true;
       submitBtn.textContent = 'Sending…';
       post('/api/auth/forgot', { email: email })
-        .then(function (data) {
-          if (data.reset_url) {
-            showResult('Reset link ready: <a href="' + data.reset_url + '">open reset page</a>' +
-              '<br><small>This link is single-use and expires in 30 minutes. It is also logged in the server console.</small>');
-          } else {
-            showResult('If an account exists for that email, a reset link has been generated.' +
-              '<br><small>Email delivery is not configured, so check the server console for the link.</small>');
-          }
+        .then(function () {
+          showResult('If this email is registered, check your inbox for a single-use link. It expires in 30 minutes.');
           submitBtn.disabled = false;
           submitBtn.textContent = 'Send reset link';
         })
@@ -98,11 +101,10 @@
 
     // Reset mode.
     var tokenField = form.querySelector('input[name="token"]');
-    var token = (tokenField && tokenField.value ? tokenField.value :
-      (new URLSearchParams(window.location.search).get('token') || '')).trim();
+    var token = tokenField.value.trim();
     var password = form.querySelector('input[name="password"]').value || '';
     var confirmInput = form.querySelector('input[name="confirm"]');
-    if (!token) { showError('Missing reset token. Open the reset link again.'); return; }
+    if (!token) { showError('Enter your recovery code or reopen the email link.'); return; }
     if (password.length < 8) { showError('Password must be at least 8 characters.'); return; }
     if (confirmInput && password !== (confirmInput.value || '')) {
       showError('Passwords do not match.');
@@ -113,10 +115,12 @@
     post('/api/auth/reset', { token: token, password: password })
       .then(function () {
         submitBtn.textContent = 'Password updated ✓';
-        showResult('Password updated. Redirecting to sign in…');
+        form.reset();
+        showResult('Password updated. Sign in and save a fresh recovery code.');
         setTimeout(function () { window.location.href = 'login.html'; }, 900);
       })
       .catch(function (err) {
+        document.getElementById('codeField').hidden = false;
         showError(err.message);
         submitBtn.disabled = false;
         submitBtn.textContent = 'Set new password';

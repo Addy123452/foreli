@@ -2,12 +2,14 @@
 import json
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, Query
 
 from .. import schemas
 from ..auth import get_current_user
 from ..db import get_db
 from ..utils import now_iso
+from ..forecast_log import track_task
+from ..clocks import resolve_zone
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -66,7 +68,7 @@ def list_tasks(
 
 
 @router.post("", response_model=schemas.Task, status_code=201)
-def create_task(payload: schemas.TaskCreate, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
+def create_task(request: Request, payload: schemas.TaskCreate, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     now = now_iso()
     cur = db.execute(
         """INSERT INTO tasks
@@ -89,6 +91,7 @@ def create_task(payload: schemas.TaskCreate, user=Depends(get_current_user), db=
         ),
     )
     row = cur.fetchone()
+    track_task(db, row, resolve_zone(request.headers.get("X-Foreli-Timezone")))
     return _from_row(row)
 
 
@@ -104,7 +107,7 @@ def get_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db, sc
 
 @router.patch("/{task_id}", response_model=schemas.Task)
 def update_task(
-    task_id: int, payload: schemas.TaskUpdate, user=Depends(get_current_user), db=Depends(get_db, scope="function")
+    request: Request, task_id: int, payload: schemas.TaskUpdate, user=Depends(get_current_user), db=Depends(get_db, scope="function")
 ):
     row = db.execute(
         "SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, user["id"])
@@ -142,7 +145,8 @@ def update_task(
     params.append(task_id)
 
     db.execute(f"UPDATE tasks SET {', '.join(set_parts)} WHERE id = ?", params)
-    row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    row = db.execute("SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, user["id"])).fetchone()
+    track_task(db, row, resolve_zone(request.headers.get("X-Foreli-Timezone")))
     return _from_row(row)
 
 
@@ -156,7 +160,7 @@ def delete_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db,
 
 
 @router.post("/{task_id}/toggle", response_model=schemas.Task)
-def toggle_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
+def toggle_task(request: Request, task_id: int, user=Depends(get_current_user), db=Depends(get_db, scope="function")):
     row = db.execute(
         "SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, user["id"])
     ).fetchone()
@@ -168,5 +172,6 @@ def toggle_task(task_id: int, user=Depends(get_current_user), db=Depends(get_db,
         "UPDATE tasks SET status = ?, completed_at = ?, updated_at = ? WHERE id = ?",
         (new_status, completed_at, now_iso(), task_id),
     )
-    row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    row = db.execute("SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, user["id"])).fetchone()
+    track_task(db, row, resolve_zone(request.headers.get("X-Foreli-Timezone")))
     return _from_row(row)

@@ -1,9 +1,7 @@
-"""Weather service for Foreli.
-
-Uses OpenWeatherMap 5-day forecast API to fetch the daily forecast for a user's city.
-If no API key is configured, all calls return a "not configured" result instead
-of fabricating weather data.
-"""
+"""City-local forecasts via Open-Meteo or a configured OpenWeather account."""
+from functools import lru_cache
+from math import isfinite
+from time import time
 import os
 import json
 import urllib.request
@@ -25,7 +23,7 @@ def _api_key() -> str | None:
     return os.environ.get("FORELI_WEATHER_API_KEY", "").strip() or None
 
 
-def fetch_forecast(city: str, units: str = "metric") -> dict | None:
+def _openweather(city: str, units: str) -> dict | None:
     """Return the 5-day / 3-hour forecast for a city, or None if unavailable.
 
     Returns a dict with:
@@ -46,7 +44,7 @@ def fetch_forecast(city: str, units: str = "metric") -> dict | None:
         with urllib.request.urlopen(url, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except (ValueError, OSError) as exc:
-        raise WeatherError(f"Weather request failed: {exc}") from exc
+        raise WeatherError("Weather service unavailable") from exc
 
     try:
         return summarize_forecast(data, city, units)
@@ -103,7 +101,7 @@ def summarize_forecast(data, city, units="metric", *, now=None):
     tomorrow_entry = next((d for d in daily if d["date"] == tomorrow), None)
 
     return {
-        "city": city_name,
+        "source": "OpenWeather", "city": city_name,
         "country": country,
         "units": units,
         "daily": daily,
@@ -111,9 +109,86 @@ def summarize_forecast(data, city, units="metric", *, now=None):
     }
 
 
-def weather_status() -> dict:
-    """Report whether weather is configured."""
+def weather_status():
+    if os.getenv("FORELI_WEATHER_ENABLED", "1").lower() in ("0", "no", "false"):
+        return {"configured": False, "note": "Weather disabled."}
+    return {"configured": True, "note": "OpenWeather" if _api_key() else "Open-Meteo"}
+
+
+def _read_json(host, params):
+    url = host + "?" + urllib.parse.urlencode(params)
+    with urllib.request.urlopen(url, timeout=4) as response:
+        return json.load(response)
+
+
+def _condition(code):
+    if code in (95, 96, 99):
+        return "Thunderstorms", "11d", ["thunderstorm"]
+    if code in (71, 73, 75, 77, 85, 86):
+        return "Snow", "13d", ["snow"]
+    if code in (51, 53, 55, 56, 57):
+        return "Drizzle", "09d", ["drizzle"]
+    if code in (61, 63, 65, 66, 67, 80, 81, 82):
+        return "Rain", "10d", ["rain"]
+    if code in (45, 48):
+        return "Fog", "50d", []
+    if code in (0, 1, 2, 3):
+        return ("Clear", "Mainly clear", "Partly cloudy", "Overcast")[code], f"0{code + 1}d", []
+    return "Conditions unknown", "", []
+
+
+def _open_meteo(city, units):
+    place, sep, country = city.rpartition(",")
+    search = {"name": city, "count": 1, "language": "en"}
+    if sep and len(country.strip()) == 2 and place.strip():
+        search.update(name=place.strip(), countryCode=country.strip().upper())
+    locations = _read_json("https://geocoding-api.open-meteo.com/v1/search", search).get("results")
+    if not locations:
+        return None
+    location = locations[0]
+    data = _read_json("https://api.open-meteo.com/v1/forecast", {
+        "latitude": location["latitude"], "longitude": location["longitude"],
+        "timezone": "auto", "forecast_days": 6,
+        "temperature_unit": "fahrenheit" if units == "imperial" else "celsius",
+        "daily": "weather_code,temperature_2m_min,temperature_2m_max,precipitation_probability_max",
+    })
+    daily = data["daily"]
+    # The first date is today in the selected city, including DST changes.
+    today = datetime.fromisoformat(daily["time"][0]).date()
+    tomorrow = (today + timedelta(days=1)).isoformat()
+    days = []
+    for i, stamp in enumerate(daily["time"]):
+        low, high = daily["temperature_2m_min"][i], daily["temperature_2m_max"][i]
+        if low is None or high is None or not (isfinite(low) and isfinite(high)):
+            continue
+        desc, icon, conditions = _condition(daily["weather_code"][i])
+        pop = daily["precipitation_probability_max"][i]
+        days.append({
+            "date": stamp, "weekday": datetime.fromisoformat(stamp).strftime("%a"),
+            "temp_min": round(low, 1), "temp_max": round(high, 1),
+            "pop": round(pop) if pop is not None and 0 <= pop <= 100 else None,
+            "description": desc, "icon": icon, "conditions": conditions,
+        })
     return {
-        "configured": _api_key() is not None,
-        "note": "Set FORELI_WEATHER_API_KEY to enable weather forecasts.",
+        "city": location["name"], "country": location.get("country_code"),
+        "source": "Open-Meteo", "units": units, "daily": days,
+        "tomorrow": next((day for day in days if day["date"] == tomorrow), None),
     }
+
+
+@lru_cache(maxsize=128)
+def _cached(city, units, provider, interval):
+    try:
+        if provider == "OpenWeather":
+            return _openweather(city, units)
+        return _open_meteo(city, units)
+    except (KeyError, IndexError, AttributeError, TypeError, ValueError, OverflowError, OSError) as exc:
+        raise WeatherError("Forecast unavailable") from exc
+
+
+def fetch_forecast(city: str, units: str = "metric") -> dict | None:
+    status = weather_status()
+    city = " ".join(city.split())
+    if not status["configured"] or not city:
+        return None
+    return _cached(city, units, status["note"], int(time() // 600))

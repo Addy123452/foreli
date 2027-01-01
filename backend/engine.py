@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta
 from statistics import median
 
+from .clocks import local_task, local_time
 from .deadlines import completions, deadline_summary
 from .utils import parse_dt
 
@@ -225,7 +226,7 @@ def _build_predictions(tasks, now):
     ]
 
 
-def refresh_predictions(db, user_id, *, now=None):
+def refresh_predictions(db, user_id, *, now=None, zone=None):
     """Reconcile one user's alerts, preserving ratings and the original issue time."""
     if user_id is None:
         raise ValueError("A user is required to refresh predictions")
@@ -236,7 +237,8 @@ def refresh_predictions(db, user_id, *, now=None):
         db.execute("BEGIN IMMEDIATE")
     now = now or datetime.now()
     stamp = now.isoformat(timespec="seconds")
-    tasks = [dict(row) for row in db.execute(
+    now = local_time(now, zone)
+    tasks = [local_task(row, zone) for row in db.execute(
         "SELECT * FROM tasks WHERE user_id = ? ORDER BY id", (user_id,)
     )]
     alerts = {p["fingerprint"]: p for p in _build_predictions(tasks, now)}
